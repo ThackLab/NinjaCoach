@@ -145,6 +145,9 @@ export function ReviewPage({
   const { game, review } = useGameAndReview(gameId);
   const job = useReviewer((s) => s.jobs[gameId]);
   const [cur, setCur] = useState(-1);
+  /** The move on screen now, for engine answers that arrive late (dropped if you've moved on). */
+  const curNow = useRef(cur);
+  curNow.current = cur;
   const [flipped, setFlipped] = useState(false);
   // The panel under the board, one named tab at a time instead of one long scroll.
   const [tab, setTab] = useState<'coach' | 'summary' | 'moves'>('coach');
@@ -473,12 +476,24 @@ export function ReviewPage({
       const res = await getAnalysisEngine().analyse({ fen: base, moves: movesNow, limits: { depth: 12, movetime: 1500 }, multipv: 1 });
       const reply = res.bestmove;
       const score = res.lines[0]?.score;
-      if (!reply) return setShop((cur) => (cur ? { ...cur, tinker: { ...cur.tinker, thinking: false } } : cur));
+      // Only if you're still on that line (not reset, or moved to another moment).
+      const same = (t: { moves: string[] }) => t.moves.join() === movesNow.join();
+      if (!reply)
+        return setShop((cur) =>
+          cur && same(cur.tinker)
+            ? {
+                ...cur,
+                tinker: { ...cur.tinker, notes: [...cur.tinker.notes, "The engine couldn't answer just then. Try another move."], thinking: false },
+              }
+            : cur,
+        );
       const theirs = captionMove(c.fen(), reply, you).caption;
       const how = score ? ` Now you're ${standing(expectedFor(score, you))}.` : '';
       playSound('move');
       setShop((cur) =>
-        cur ? { ...cur, tinker: { moves: [...movesNow, reply], notes: [...cur.tinker.notes, `${theirs}${how}`], thinking: false } } : cur,
+        cur && same(cur.tinker)
+          ? { ...cur, tinker: { moves: [...movesNow, reply], notes: [...cur.tinker.notes, `${theirs}${how}`], thinking: false } }
+          : cur,
       );
     }
   };
@@ -498,9 +513,23 @@ export function ReviewPage({
     let reply = known?.pv[1];
     setRetry({ ...retry, tried: uci, state: 'try', checking: ep === null });
     if (ep === null) {
+      const at = cur;
       const res = await getAnalysisEngine().analyse({ fen: c.fen(), limits: { depth: Math.min(review.depth, 16), movetime: 4000 } });
-      ep = res.lines[0] ? expectedFor(res.lines[0].score, m.color) : 0;
-      reply = res.lines[0]?.pv[0];
+      if (curNow.current !== at) return;
+      if (!res.lines[0]) {
+        // The engine couldn't check it: say so, rather than call a move bad that might be fine.
+        playSound('wrong');
+        setRetry({
+          tried: uci,
+          state: 'wrong',
+          refutation: "That isn't the move from the review, and the engine couldn't check it just now. Try again.",
+          attempts: retry.attempts,
+          hints: retry.hints,
+        });
+        return;
+      }
+      ep = expectedFor(res.lines[0].score, m.color);
+      reply = res.lines[0].pv[0];
     }
     const ok = uci === m.bestMove || bestEp - ep <= 0.02 || c.isCheckmate();
     playSound(ok ? 'correct' : 'wrong');

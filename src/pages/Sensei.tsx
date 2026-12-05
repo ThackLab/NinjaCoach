@@ -206,6 +206,15 @@ function SenseiBoard() {
     return false;
   };
 
+  /** Any legal move: what Sensei plays if working out a proper one fails. */
+  const anyMove = (startFen: string, moves: string[]) => {
+    const c = new Chess(startFen);
+    for (const u of moves) playUci(c, u);
+    const all = c.moves({ verbose: true });
+    const x = all.find((mv) => mv.captured) ?? all[Math.floor(Math.random() * all.length)];
+    return { uci: moveToUci(x), san: x.san };
+  };
+
   // Sensei's turn: think, move, then say what the move does.
   useEffect(() => {
     if (phase !== 'sensei' || g.result) return;
@@ -214,7 +223,10 @@ function SenseiBoard() {
       setThinking(true);
       await loadOpeningBook();
       const started = Date.now();
-      const m = await chooseBotMove(getBotEngine(), { startFen: g.startFen, moves: g.moves, bot, book: getOpeningBook() });
+      // If working out his move goes wrong (the engine died), he still moves rather than think forever.
+      const m = await chooseBotMove(getBotEngine(), { startFen: g.startFen, moves: g.moves, bot, book: getOpeningBook() }).catch(() =>
+        anyMove(g.startFen, g.moves),
+      );
       const wait = thinkTime(g.elo, g.moves.length) - (Date.now() - started);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       if (cancelled || !alive.current) return;
@@ -225,14 +237,19 @@ function SenseiBoard() {
       setHint(null);
       if (ended(moves)) return;
       setPhase('you');
-      const note = await explainSenseiMove(g.startFen, moves, g.you, epYou.current);
-      if (!alive.current || useSensei.getState().game?.moves.length !== moves.length) return;
-      addNote(note, moves);
-      const pos = await evaluate(g.startFen, moves);
-      if (pos) epYou.current = expectedFor(pos.lines[0].score, g.you);
+      try {
+        const note = await explainSenseiMove(g.startFen, moves, g.you, epYou.current);
+        if (!alive.current || useSensei.getState().game?.moves.length !== moves.length) return;
+        addNote(note, moves);
+        const pos = await evaluate(g.startFen, moves);
+        if (pos) epYou.current = expectedFor(pos.lines[0].score, g.you);
+      } catch {
+        // No comment this time; the game goes on.
+      }
     })();
     return () => {
       cancelled = true;
+      setThinking(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
@@ -247,16 +264,24 @@ function SenseiBoard() {
     patch({ moves });
     setHint(null);
     if (ended(moves)) {
-      addNote(await judgeYourMove(g.startFen, moves, g.you), moves);
+      const last = await judgeYourMove(g.startFen, moves, g.you).catch(() => null);
+      if (last) addNote(last, moves);
       return;
     }
     setPhase('judging');
-    const note = await judgeYourMove(g.startFen, moves, g.you);
+    // Whatever happens while he looks at your move, it ends with his turn (never stuck on "judging").
+    let note: SenseiNote | null = null;
+    try {
+      note = await judgeYourMove(g.startFen, moves, g.you);
+      if (!alive.current) return;
+      addNote(note, moves);
+      const pos = await evaluate(g.startFen, moves);
+      if (pos) epYou.current = expectedFor(pos.lines[0].score, g.you);
+    } catch {
+      // No comment this time.
+    }
     if (!alive.current) return;
-    addNote(note, moves);
-    const pos = await evaluate(g.startFen, moves);
-    if (pos) epYou.current = expectedFor(pos.lines[0].score, g.you);
-    setPhase(note.takeBack ? 'decide' : 'sensei');
+    setPhase(note?.takeBack ? 'decide' : 'sensei');
   };
 
   /** Takes back your last move (and Sensei's reply to it, if he has made one). */

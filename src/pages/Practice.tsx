@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { Chess } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
@@ -34,6 +34,8 @@ export function PracticePage() {
   const [skipped, setSkipped] = useState<string[]>([]);
   const [hintLevel, setHintLevel] = useState(0);
   const [refutation, setRefutation] = useState<string | null>(null);
+  /** Which check is current: an answer that arrives after you've moved on to another position is dropped. */
+  const checking = useRef(0);
 
   useEffect(() => {
     const load = () => listPuzzles().then(setPuzzles);
@@ -88,7 +90,8 @@ export function PracticePage() {
       playUci(c, u);
       return { fen: c.fen(), lastMove: [u.slice(0, 2), u.slice(2, 4)] as [string, string], check: c.inCheck() };
     }
-    if (phase === 'wrong' && tried) {
+    // Your move stays on the board while it's checked, and after if it was wrong.
+    if ((phase === 'wrong' || phase === 'checking') && tried) {
       const c = new Chess(current.fen);
       playUci(c, tried);
       return { fen: c.fen(), lastMove: [tried.slice(0, 2), tried.slice(2, 4)] as [string, string], check: c.inCheck() };
@@ -133,6 +136,7 @@ export function PracticePage() {
     let reply: string | undefined;
     let ep = 1;
     if (!ok) {
+      const ticket = ++checking.current;
       setPhase('checking');
       // Accept alternatives the engine rates as (practically) equal to the solution.
       const e = getAnalysisEngine();
@@ -142,6 +146,7 @@ export function PracticePage() {
         e.analyse({ fen: c.fen(), limits: { depth: 14, movetime: 2500 } }),
         e.analyse({ fen: sol.fen(), limits: { depth: 14, movetime: 2500 } }),
       ]);
+      if (ticket !== checking.current) return;
       const sign = current.color === 'w' ? 1 : -1;
       if (!a.lines[0] || !b.lines[0]) {
         // The engine couldn't check it (it gave up): don't guess, let you try again.
@@ -176,6 +181,7 @@ export function PracticePage() {
   };
 
   const next = () => {
+    checking.current++;
     setHintLevel(0);
     setCurrent(null);
     setPhase('solve');
