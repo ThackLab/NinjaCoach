@@ -51,7 +51,11 @@ export function workerTransport(url: string, fallback?: { url: string; adapt?: (
     };
     w.onerror = (e) => {
       console.error('[engine] worker error', e.message);
-      if (heard || onFallback || !fallback) return;
+      // A worker that fails after starting (out of memory, a crash) is gone: say so, so nothing waits on it.
+      if (heard || onFallback || !fallback) {
+        listener(DEAD);
+        return;
+      }
       onFallback = true;
       w.terminate();
       worker = start(fallback.url);
@@ -69,6 +73,9 @@ export function workerTransport(url: string, fallback?: { url: string; adapt?: (
     terminate: () => worker.terminate(),
   };
 }
+
+/** Sent to the engine when its worker has died. */
+const DEAD = '__engine_dead__';
 
 function turnOf(fen: string, moves: string[] = []): boolean {
   const white = fen.split(' ')[1] !== 'b';
@@ -93,9 +100,36 @@ export class Engine {
     initialOptions: Record<string, string | number | boolean> = {},
   ) {
     transport.onLine((line) => {
+      if (line === DEAD) return this.die();
       for (const l of [...this.listeners]) l(line);
     });
-    this.readyPromise = this.boot(initialOptions);
+    this.readyPromise = this.boot(initialOptions).catch(() => this.die());
+  }
+
+  /** Whether this engine has stopped working (its worker died or stopped answering); make a new one. */
+  get isDead(): boolean {
+    return this.dead;
+  }
+
+  /** Gives up on this engine: whatever is waiting on it gets an empty answer (or an error) at once. */
+  private die() {
+    if (this.dead) return;
+    this.dead = true;
+    this.release();
+    try {
+      this.transport.terminate();
+    } catch {
+      /* already gone */
+    }
+  }
+
+  /** Answers everything still waiting: searches get "no move", other waits fail. */
+  private release() {
+    for (const l of [...this.listeners]) {
+      l('bestmove (none)');
+      l(DEAD);
+    }
+    this.listeners.clear();
   }
 
   get ready(): Promise<void> {
@@ -105,7 +139,7 @@ export class Engine {
   private async boot(initial: Record<string, string | number | boolean>) {
     const idLine = this.waitFor((l) => l.startsWith('id name'), 60000).catch(() => '');
     this.transport.post('uci');
-    await this.waitFor((l) => l === 'uciok', 60000);
+    await this.waitFor((l) => l === 'uciok', 30000);
     const id = await Promise.race([idLine, Promise.resolve('')]);
     if (id) this.name = id.replace('id name ', '');
     for (const [k, v] of Object.entries(initial)) this.writeOption(k, v);
@@ -124,6 +158,11 @@ export class Engine {
     return new Promise((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const fn = (line: string) => {
+        if (line === DEAD) {
+          this.listeners.delete(fn);
+          if (timer) clearTimeout(timer);
+          return reject(new Error('engine stopped'));
+        }
         if (!pred(line)) return;
         this.listeners.delete(fn);
         if (timer) clearTimeout(timer);
@@ -140,7 +179,7 @@ export class Engine {
   }
 
   private async isReady() {
-    const p = this.waitFor((l) => l === 'readyok');
+    const p = this.waitFor((l) => l === 'readyok', 20000);
     this.transport.post('isready');
     await p;
   }
@@ -165,7 +204,10 @@ export class Engine {
     let running = false;
     const stop = () => {
       cancelled = true;
-      if (running) this.transport.post('stop');
+      if (!running) return;
+      this.transport.post('stop');
+      // An engine that doesn't stop when asked has hung: give up on it, so nothing queued behind it waits forever.
+      setTimeout(() => running && this.die(), 5000);
     };
     const promise = this.enqueue<SearchResult>(async () => {
       await this.readyPromise;
@@ -174,8 +216,16 @@ export class Engine {
       let changed = false;
       for (const [k, v] of Object.entries(req.options ?? {})) changed = this.writeOption(k, v) || changed;
       changed = this.writeOption('MultiPV', req.multipv ?? 1) || changed;
-      if (changed) await this.isReady();
-      if (cancelled) return empty;
+      if (changed) {
+        try {
+          await this.isReady();
+        } catch {
+          // It stopped answering: give up on it (a new one gets made) rather than throw.
+          this.die();
+          return empty;
+        }
+      }
+      if (cancelled || this.dead) return empty;
 
       const whiteToMove = turnOf(req.fen, req.moves);
       const lines = new Map<number, PvLine>();
@@ -193,6 +243,7 @@ export class Engine {
       if (l.searchmoves?.length) go.push('searchmoves', ...l.searchmoves);
 
       return new Promise<SearchResult>((resolve) => {
+        let watch: ReturnType<typeof setTimeout> | undefined;
         const fn = (line: string) => {
           if (line.startsWith('info ')) {
             if (!line.includes(' pv ') && !line.includes(' score mate 0')) return;
@@ -206,6 +257,7 @@ export class Engine {
             req.onInfo?.(sortLines(lines), depth);
           } else if (line.startsWith('bestmove')) {
             this.listeners.delete(fn);
+            clearTimeout(watch);
             running = false;
             const parts = line.split(' ');
             const best = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
@@ -223,6 +275,16 @@ export class Engine {
         this.transport.post(go.join(' '));
         running = true;
         if (cancelled) this.transport.post('stop');
+        // Searches have time limits, but an engine can hang: ask it to stop a while after its time is up,
+        // and if it still says nothing, give up on it rather than leave everything waiting.
+        if (!l.infinite) {
+          const limit = (l.movetime ?? 15000) + 6000;
+          watch = setTimeout(() => {
+            if (!running) return;
+            this.transport.post('stop');
+            setTimeout(() => running && this.die(), 3000);
+          }, limit);
+        }
       });
     });
     return { promise, stop };
@@ -234,6 +296,8 @@ export class Engine {
   }
 
   terminate() {
+    // Anything still waiting on it (a search from a screen you just left) gets its answer now.
+    if (!this.dead) this.release();
     this.dead = true;
     try {
       this.transport.post('quit');

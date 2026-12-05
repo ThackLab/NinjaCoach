@@ -1,7 +1,7 @@
 // `#/`: the coach, on one screen. What it's doing (only while it works), the
 // game to go over next, your numbers for the games you've chosen (kind and
 // how many), the moves that matter, and four ways to train.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Crosshair, Dumbbell, Map as MapIcon } from 'lucide-react';
 import { ClassIcon } from '../components/ClassIcon';
 import { focusHabit } from '../lib/coach/debrief';
@@ -11,7 +11,7 @@ import type { GameRecord } from '../lib/storage/db';
 import { CLASS_META, type Classification } from '../lib/review/types';
 import { useReviewer } from '../state/reviewer';
 import { useRecentReviews, useSummaries } from '../state/summaries';
-import { useLibrary, useSync } from '../state/sync';
+import { reviewBacklog, reviewable, useBacklog, useLibrary, useSync } from '../state/sync';
 import { GamePickers } from '../components/Pickers';
 import { usePracticeDue } from '../state/practice';
 import { useSettings } from '../state/settings';
@@ -40,7 +40,7 @@ function GameTally({ games }: { games: GameRecord[] }) {
         const job = jobs[g.id];
         const running = job?.status === 'running';
         const o = outcome(g);
-        const state = g.reviewedAt ? 'done' : running ? 'now' : 'todo';
+        const state = g.reviewedAt || !reviewable(g) ? 'done' : running ? 'now' : 'todo';
         return (
           <button
             key={g.id}
@@ -86,7 +86,19 @@ export function HomePage() {
   const rated = (games ?? []).filter((g) => mine(g).elo);
   const rating = rated[0] ? mine(rated[0]).elo! : null;
   const ratingChange = rated.length > 1 ? rating! - mine(rated[rated.length - 1]).elo! : null;
-  const working = sync.syncing || (total > 0 && reviewed < total);
+  const backlog = useBacklog((st) => st.active);
+  const failed = useReviewer((st) => Object.values(st.jobs).find((j) => j.status === 'error'));
+  const pending = total > 0 && reviewed < total;
+  // Games still to review but nothing working on them (a review failed): say so, and let you carry on.
+  const idle = pending && !sync.syncing && !backlog && !job;
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    if (!idle) return setStalled(false);
+    const t = setTimeout(() => setStalled(true), 2500);
+    return () => clearTimeout(t);
+  }, [idle]);
+  const working = sync.syncing || (pending && !stalled);
+  const reviewedSoFar = done.length + (games ?? []).filter((g) => !reviewable(g)).length;
 
   return (
     <div className="page narrow nc-home nc-dash">
@@ -114,6 +126,12 @@ export function HomePage() {
           </div>
           {!sync.syncing && <GameTally games={(games ?? []).slice(0, 20)} />}
         </section>
+      )}
+      {stalled && !sync.lastError && (
+        <button className="nc-work warn" onClick={() => void reviewBacklog()}>
+          <b>Reviews stopped</b>
+          {failed?.error ? ` (${failed.error.replace(/\.$/, '')})` : ''}. Tap to carry on.
+        </button>
       )}
       {sync.lastError && !sync.syncing && (
         <button className="nc-work warn" onClick={() => void sync.sync(true)}>
@@ -184,7 +202,7 @@ export function HomePage() {
             </button>
           ))}
         </div>
-        {done.length < total && (
+        {reviewedSoFar < total && (
           <p className="faint nc-sum-note">
             From {done.length} of {total} games so far; the rest are being reviewed.
           </p>

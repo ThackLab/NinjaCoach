@@ -31,7 +31,7 @@ async function evaluate(startFen: string, moves: string[]): Promise<PositionEval
   const hit = seen.get(fen);
   if (hit) return hit;
   if (new Chess(fen).isGameOver()) return null;
-  engine ??= createSingleEngine(16);
+  if (!engine || engine.isDead) engine = createSingleEngine(16);
   const r = await engine.analyse({ fen: startFen, moves, limits: { depth: DEPTH, movetime: 4000 }, multipv: 1 });
   const pos: PositionEval = {
     fen,

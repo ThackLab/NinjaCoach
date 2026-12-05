@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { isMobile } from '../lib/platform';
 import { currentThemeId, type BackgroundChoice, type BoardId, type PieceSetId, type ThemeId } from '../lib/appearance';
 
 /** A board colour, or 'auto' for the one that comes with the theme. */
@@ -93,7 +94,7 @@ export const useSettings = create<Settings>()(
       liveAnalysis: true,
       reviewDepth: 16,
       engineThreads: Math.max(1, Math.min(8, (navigator.hardwareConcurrency ?? 2) - 1)),
-      engineHash: 64,
+      engineHash: isMobile ? 32 : 64,
       analysisLines: 3,
       showArrows: true,
       set: (patch) => set(patch),

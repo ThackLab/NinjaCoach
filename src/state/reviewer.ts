@@ -131,6 +131,7 @@ export const useReviewer = create<ReviewerStore>()((set, get) => ({
       const input = { startFen: game.startFen, moves: game.moves };
       let positions = await analysePositions(input, {
         engines: p.engines,
+        engineAt: (k: number) => p.at(k),
         ...plan,
         cache: { get: getEval, put: putEval },
         signal: ctrl.signal,
@@ -151,6 +152,7 @@ export const useReviewer = create<ReviewerStore>()((set, get) => ({
         if (key.length) {
           positions = await analysePositions(input, {
             engines: p.engines,
+            engineAt: (k: number) => p.at(k),
             ...CHECK,
             only: key,
             prior: positions,

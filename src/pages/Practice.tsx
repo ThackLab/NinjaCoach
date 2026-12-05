@@ -143,6 +143,14 @@ export function PracticePage() {
         e.analyse({ fen: sol.fen(), limits: { depth: 14, movetime: 2500 } }),
       ]);
       const sign = current.color === 'w' ? 1 : -1;
+      if (!a.lines[0] || !b.lines[0]) {
+        // The engine couldn't check it (it gave up): don't guess, let you try again.
+        playSound('wrong');
+        setRefutation("That isn't the move from your game's review, and the engine couldn't check it just now.");
+        setPhase('wrong');
+        setFirstTry(false);
+        return;
+      }
       ok = acceptsAlternative({
         solver: current.color,
         mine: a.lines[0]?.score ?? null,

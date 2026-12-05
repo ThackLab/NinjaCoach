@@ -32,9 +32,13 @@ export interface AnalysisEngineConfig {
 }
 
 /** Long-lived engine for the interactive analysis board and hints. */
-export function getAnalysisEngine(cfg: AnalysisEngineConfig = { threads: hardwareThreads() - 1, hash: 64 }): Engine {
+export function getAnalysisEngine(want?: AnalysisEngineConfig): Engine {
+  // Without a particular set-up asked for, the one already running will do.
+  if (!want && analysisEngine && !analysisEngine.isDead) return analysisEngine;
+  // Phones run several engines at once (the reviews, Sensei): this one keeps its memory down there.
+  const cfg = want ?? { threads: hardwareThreads() - 1, hash: isMobile ? 32 : 64 };
   const key = `${cfg.threads}/${cfg.hash}`;
-  if (analysisEngine && analysisConfig !== key) {
+  if (analysisEngine && (analysisConfig !== key || analysisEngine.isDead)) {
     analysisEngine.terminate();
     analysisEngine = null;
   }
@@ -47,7 +51,7 @@ export function getAnalysisEngine(cfg: AnalysisEngineConfig = { threads: hardwar
 
 /** Separate engine for bot moves so analysis settings never leak into play. */
 export function getBotEngine(): Engine {
-  if (!botEngine) botEngine = createEngine({ hash: 32 });
+  if (!botEngine || botEngine.isDead) botEngine = createEngine({ hash: 32 });
   return botEngine;
 }
 
@@ -59,7 +63,10 @@ export function createSingleEngine(hash = 32): Engine {
 /** A pool of single-threaded engines for batch work such as full-game review. */
 export class EnginePool {
   readonly engines: Engine[];
-  constructor(size: number, hash = 32) {
+  constructor(
+    size: number,
+    private hash = 32,
+  ) {
     this.engines = Array.from({ length: Math.max(1, size) }, () => createEngine({ hash }));
   }
   get size() {
@@ -67,6 +74,14 @@ export class EnginePool {
   }
   async ready() {
     await Promise.all(this.engines.map((e) => e.ready));
+  }
+  /** The engine in slot `k`, replaced with a fresh one if it has died. */
+  at(k: number): Engine {
+    if (this.engines[k].isDead) {
+      this.engines[k].terminate();
+      this.engines[k] = createEngine({ hash: this.hash });
+    }
+    return this.engines[k];
   }
   terminate() {
     for (const e of this.engines) e.terminate();

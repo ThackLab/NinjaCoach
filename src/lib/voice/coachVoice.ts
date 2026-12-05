@@ -118,11 +118,23 @@ export function startVoice(): Promise<void> {
       st({ status: 'loading' });
       worker = new Worker(new URL('./voice.worker.ts', import.meta.url), { type: 'module' });
       await new Promise<void>((resolve, reject) => {
+        // Loading takes a while on a phone, but not forever.
+        const slow = setTimeout(() => reject(new Error('it took too long to load')), 180000);
+        worker!.onerror = (e) => {
+          e.preventDefault();
+          clearTimeout(slow);
+          if (useVoice.getState().status === 'ready') voiceDied();
+          else reject(new Error('the phone ran out of room for it'));
+        };
         worker!.onmessage = (e) => {
           const m = e.data;
-          if (m.type === 'ready') resolve();
-          else if (m.type === 'error' && m.id === undefined) reject(new Error(m.error));
-          else if ((m.type === 'audio' || m.type === 'error') && busy && m.id === busy.id) {
+          if (m.type === 'ready') {
+            clearTimeout(slow);
+            resolve();
+          } else if (m.type === 'error' && m.id === undefined) {
+            clearTimeout(slow);
+            reject(new Error(m.error));
+          } else if ((m.type === 'audio' || m.type === 'error') && busy && m.id === busy.id) {
             const { job } = busy;
             busy = null;
             if (m.type === 'audio') job.resolve(m.audio as Float32Array);
@@ -142,6 +154,18 @@ export function startVoice(): Promise<void> {
     }
   })();
   return ready;
+}
+
+/** The worker crashed: whatever was waiting for speech gets an error (so the words show instead); a tap starts it again. */
+function voiceDied() {
+  const gone = new Error('the voice stopped');
+  busy?.job.reject(gone);
+  busy = null;
+  for (const j of queue.splice(0)) j.reject(gone);
+  worker?.terminate();
+  worker = null;
+  ready = null;
+  useVoice.setState({ status: 'error', error: 'it stopped' });
 }
 
 export const voiceReady = () => useVoice.getState().status === 'ready';
@@ -252,7 +276,12 @@ export async function say(text: string, signal?: AbortSignal): Promise<void> {
   const audio = parts.map((s) => clip(s, 0));
   for (const a of audio) {
     if (signal?.aborted) return;
-    const samples = await a;
+    // If a sentence is slow to make, don't hold everything up: the caller shows the words instead.
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const samples = await Promise.race([
+      a,
+      new Promise<never>((_, reject) => (late = setTimeout(() => reject(new Error('too slow')), 30000))),
+    ]).finally(() => clearTimeout(late));
     if (signal?.aborted) return;
     await play(samples, signal);
   }

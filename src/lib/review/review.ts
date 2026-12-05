@@ -20,6 +20,8 @@ import { clampedCp, expectedFor, winPercent } from './winprob';
 
 export interface ReviewOptions {
   engines: Engine[];
+  /** The engine for slot `k`, a fresh one if the old one died (a review then carries on). */
+  engineAt?: (k: number) => Engine;
   depth: number;
   multipv?: number;
   /** Hard cap per position in ms so pathological positions cannot stall a review. */
@@ -56,6 +58,9 @@ interface Ply {
   fenAfter: string;
   legalMoves: number;
 }
+
+/** The engine gave no answer for a position (its worker died or hung). */
+class EngineFailed extends Error {}
 
 export function buildPlies(game: GameInput): { plies: Ply[]; fens: string[]; terminal: PositionEval['terminal'][] } {
   const chess = new Chess(game.startFen);
@@ -131,6 +136,8 @@ export async function analysePositions(game: GameInput, opts: ReviewOptions): Pr
     const res = await handle.promise;
     opts.signal?.removeEventListener('abort', onAbort);
     const fen = fens[i];
+    // No answer for a position with moves to play means the engine died: the caller tries again on a new one.
+    if (!res.lines.some((l) => l.pv.length) && !terminal[i] && !opts.signal?.aborted) throw new EngineFailed();
     const pos: PositionEval = {
       fen,
       depth: res.depth,
@@ -145,11 +152,26 @@ export async function analysePositions(game: GameInput, opts: ReviewOptions): Pr
   const runQueue = async (queue: number[], depth: number, movetime: number | undefined, onDone: (i: number, p: PositionEval) => void) => {
     let next = 0;
     await Promise.all(
-      opts.engines.map(async (engine) => {
+      opts.engines.map(async (_, slot) => {
+        const engine = () => opts.engineAt?.(slot) ?? opts.engines[slot];
         while (!opts.signal?.aborted) {
           const k = next++;
           if (k >= queue.length) return;
-          onDone(queue[k], await analyseOne(engine, queue[k], depth, movetime));
+          let pos: PositionEval;
+          try {
+            pos = await analyseOne(engine(), queue[k], depth, movetime);
+          } catch (e) {
+            if (!(e instanceof EngineFailed)) throw e;
+            // Once more on a fresh engine; if that fails too, the review stops (and is tried again later)
+            // rather than being saved with holes in it.
+            try {
+              pos = await analyseOne(engine(), queue[k], depth, movetime);
+            } catch (e2) {
+              if (e2 instanceof EngineFailed) throw new Error('The engine stopped working. The review will try again.');
+              throw e2;
+            }
+          }
+          onDone(queue[k], pos);
         }
       }),
     );

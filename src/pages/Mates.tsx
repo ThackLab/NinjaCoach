@@ -210,6 +210,13 @@ function MatePuzzle({
     setPhase('thinking');
     const res = await getAnalysisEngine().analyse({ fen: ch.fen, moves: after, limits: { depth: 18, movetime: 2500 }, multipv: 1 });
     if (!alive.current) return;
+    if (!res.lines[0]) {
+      // The engine couldn't check it: let you try again rather than call it wrong.
+      setMoves(moves);
+      setWrong({ uci, note: `${m.san} isn't the quickest mate from the review, and the engine couldn't check it just now. Try again.` });
+      setPhase('wrong');
+      return;
+    }
     const k = mateFor(res.lines[0]?.score, you);
     const theirs = res.bestmove;
     if (k !== null && k <= budget && theirs) {
