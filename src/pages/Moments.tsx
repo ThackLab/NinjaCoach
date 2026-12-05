@@ -55,7 +55,7 @@ export function MomentsPage() {
         {list.map(({ g, m }) => {
           const o = g.userColor === 'w' ? g.black : g.white;
           return (
-            <button key={`${g.id}:${m.ply}`} className="nc-moment" onClick={() => navigate(`/review/${g.id}?ply=${m.ply}&show=1`)}>
+            <button key={`${g.id}:${m.ply}`} className="nc-moment" onClick={() => navigate(`/coach/${g.id}?ply=${m.ply}`)}>
               <ClassIcon cls={m.cls} size={24} />
               <span className="nm-body">
                 <b>

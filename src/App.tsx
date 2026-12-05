@@ -10,6 +10,8 @@ import { useReviewer } from './state/reviewer';
 import { useSettings } from './state/settings';
 import { keepScreenOn, setBackgroundWork } from './lib/platform';
 import { watchMasterSheet } from './lib/sheetWatch';
+import { startVoice, useVoice } from './lib/voice/coachVoice';
+import { prepareRecentWalkthroughs } from './lib/voice/prepare';
 
 // Screens other than the coach load when first opened, and in the background once the app is idle.
 const ReviewPage = lazy(() => import('./pages/Review').then((m) => ({ default: m.ReviewPage })));
@@ -20,6 +22,7 @@ const StatsPage = lazy(() => import('./pages/Stats').then((m) => ({ default: m.S
 const GamesPage = lazy(() => import('./pages/Games').then((m) => ({ default: m.GamesPage })));
 const MomentsPage = lazy(() => import('./pages/Moments').then((m) => ({ default: m.MomentsPage })));
 const SenseiPage = lazy(() => import('./pages/Sensei').then((m) => ({ default: m.SenseiPage })));
+const WalkthroughPage = lazy(() => import('./pages/Walkthrough').then((m) => ({ default: m.WalkthroughPage })));
 const ExplorerPage = lazy(() => import('./pages/Explorer').then((m) => ({ default: m.ExplorerPage })));
 const SheetPage = lazy(() => import('./pages/Sheet').then((m) => ({ default: m.SheetPage })));
 const MatesPage = lazy(() => import('./pages/Mates').then((m) => ({ default: m.MatesPage })));
@@ -36,7 +39,8 @@ const LATER = [
 ];
 
 /** Board screens take the whole phone screen (no bars). */
-const isFocus = (root?: string) => root === 'review' || root === 'analysis' || root === 'mates' || root === 'practice' || root === 'sensei';
+const isFocus = (root?: string) =>
+  root === 'review' || root === 'analysis' || root === 'mates' || root === 'practice' || root === 'sensei' || root === 'coach';
 
 export function App() {
   const route = useRoute();
@@ -80,6 +84,20 @@ export function App() {
     return () => clearTimeout(t);
   }, [busy, progress]);
 
+  // The coach's voice: loaded at start if it's on, and once the reviews are done it prepares what it will
+  // say about your newest games (so it doesn't compete with Stockfish for the phone's processor).
+  const voiceOn = useVoice((s) => s.enabled);
+  const voiceStatus = useVoice((s) => s.status);
+  useEffect(() => {
+    if (voiceOn && voiceStatus === 'off') void startVoice().catch(() => undefined);
+  }, [voiceOn, voiceStatus]);
+  useEffect(() => {
+    if (voiceStatus === 'ready' && !backlog && !reviewing) {
+      const t = setTimeout(() => void prepareRecentWalkthroughs(), 3000);
+      return () => clearTimeout(t);
+    }
+  }, [voiceStatus, backlog, reviewing]);
+
   let page: ReactNode;
   const [root, id] = route.parts;
   if (!username && root !== 'settings') page = <WelcomePage />;
@@ -114,6 +132,15 @@ export function App() {
         break;
       case 'sensei':
         page = <SenseiPage />;
+        break;
+      case 'coach':
+        page = (
+          <WalkthroughPage
+            key={`${id}${route.query.get('ply') ?? ''}`}
+            gameId={id}
+            from={route.query.has('ply') ? +route.query.get('ply')! : undefined}
+          />
+        );
         break;
       case 'openings':
         page = <ExplorerPage />;

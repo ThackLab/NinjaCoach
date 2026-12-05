@@ -7,3 +7,6 @@ playwright-report
 src/styles/pieces.generated.css
 android/.tools
 android/build
+public/ort
+# The voice model is fetched when the web app is published (scripts/fetch-voice.mjs), not committed.
+public/voice/*.onnx

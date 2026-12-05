@@ -32,6 +32,7 @@ jobs:
           enablement: true
       - run: npm ci
       - run: npm test
+      - run: node scripts/fetch-voice.mjs
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,6 +1,6 @@
 // Ninja Coach's frame: a slim top bar (name, sync status, settings) and tabs
 // along the bottom. Board screens (reviews, analysis) take the whole screen.
-import { BarChart3, ListChecks, RefreshCw, Settings, Sparkles, Target } from 'lucide-react';
+import { BarChart3, ListChecks, RefreshCw, Settings, Sparkles } from 'lucide-react';
 import { navigate } from '../lib/router';
 import { useSync } from '../state/sync';
 import { useReviewer } from '../state/reviewer';
@@ -29,7 +29,6 @@ export function TopBar() {
 const TABS = [
   { path: '/', label: 'Coach', icon: <Sparkles size={22} /> },
   { path: '/games', label: 'Games', icon: <ListChecks size={22} /> },
-  { path: '/moments', label: 'Moments', icon: <Target size={22} /> },
   { path: '/stats', label: 'Stats', icon: <BarChart3 size={22} /> },
 ];
 

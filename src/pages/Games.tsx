@@ -49,8 +49,8 @@ export function GameListRow({ g, actions }: { g: GameRecord; actions?: boolean }
       className="game-row"
       role="button"
       tabIndex={0}
-      onClick={() => navigate(`/review/${g.id}`)}
-      onKeyDown={(e) => e.key === 'Enter' && navigate(`/review/${g.id}`)}
+      onClick={() => navigate(g.reviewedAt ? `/coach/${g.id}` : `/review/${g.id}`)}
+      onKeyDown={(e) => e.key === 'Enter' && navigate(g.reviewedAt ? `/coach/${g.id}` : `/review/${g.id}`)}
     >
       <ResultChip g={g} />
       <span className="gr-body">
@@ -146,7 +146,7 @@ export function GamesPage() {
       ) : (
         <div className="list game-rows">
           {list.slice(0, 400).map((g) => (
-            <GameListRow key={g.id} g={g} actions />
+            <GameListRow key={g.id} g={g} />
           ))}
         </div>
       )}

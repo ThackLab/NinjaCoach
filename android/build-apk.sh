@@ -45,6 +45,8 @@ mkdir -p "$BUILD/assets/www" "$BUILD/classes" "$BUILD/dex" "$BUILD/gen"
 cp -r "$APP/dist/." "$BUILD/assets/www/"
 # The WebView is never cross-origin isolated, so the multi-threaded engine is
 # unused; the app also serves itself from the APK and needs no service worker.
+# The coach's voice model (90 MB) isn't packed in: the app downloads it from the web app once.
+rm -f "$BUILD/assets/www/voice/"*.onnx
 rm -f "$BUILD/assets/www/engine/stockfish-18-lite.js" "$BUILD/assets/www/engine/stockfish-18-lite.wasm" "$BUILD/assets/www/sw.js"
 
 echo "[apk] packaging resources"

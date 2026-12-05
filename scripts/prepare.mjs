@@ -27,6 +27,17 @@ for (const f of files) {
 }
 console.log(`[prepare] Stockfish ready in public/engine (${copied} file(s) updated).`);
 
+// The coach's voice runs on onnxruntime-web's WebAssembly build: copy its .wasm next to the app.
+const ortSrc = join(root, 'node_modules', 'onnxruntime-web', 'dist');
+const ortDest = join(root, 'public', 'ort');
+mkdirSync(ortDest, { recursive: true });
+for (const f of ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs']) {
+  const from = join(ortSrc, f);
+  const to = join(ortDest, f);
+  if (existsSync(from) && !(existsSync(to) && statSync(to).size === statSync(from).size)) copyFileSync(from, to);
+}
+console.log('[prepare] onnxruntime-web ready in public/ort.');
+
 const pieces = readFileSync(join(root, 'node_modules', 'chessground', 'assets', 'chessground.cburnett.css'), 'utf8');
 writeFileSync(join(root, 'src', 'styles', 'pieces.generated.css'), pieces.replaceAll('.cg-wrap piece', 'piece'));
 console.log('[prepare] piece styles generated.');

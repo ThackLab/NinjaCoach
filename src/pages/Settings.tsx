@@ -7,6 +7,7 @@ import { PageHead } from '../components/ui';
 import { useSync } from '../state/sync';
 import { askBatteryExempt, canKeepFiles, canVibrate, canWorkLocked, isBatteryExempt } from '../lib/platform';
 import { navigate } from '../lib/router';
+import { useVoice } from '../lib/voice/coachVoice';
 
 function Row({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
   return (
@@ -22,6 +23,7 @@ function Row({ title, desc, children }: { title: string; desc?: string; children
 
 export function SettingsPage() {
   const s = useSettings();
+  const voice = useVoice();
   const sync = useSync();
   const [name, setName] = useState(sync.username);
   const [exempt, setExempt] = useState(isBatteryExempt);
@@ -78,6 +80,26 @@ export function SettingsPage() {
             <button className="btn small" onClick={() => void sync.sync(true)} disabled={sync.syncing}>
               {sync.syncing ? 'Checking…' : 'Check now'}
             </button>
+          </Row>
+        </section>
+
+        <section className="card">
+          <h2>Coach's voice</h2>
+          <Row
+            title="The coach talks"
+            desc={
+              voice.status === 'downloading'
+                ? `Downloading the voice… ${Math.round(voice.progress * 100)}%`
+                : voice.status === 'loading'
+                  ? 'Getting the voice ready…'
+                  : voice.status === 'error'
+                    ? `Couldn't get the voice: ${voice.error}`
+                    : voice.enabled
+                      ? 'Michael talks you through your games. The voice (90 MB) is kept on the phone and works offline.'
+                      : 'Michael talks you through your games. Downloads the voice once (90 MB), then works offline.'
+            }
+          >
+            <Toggle checked={voice.enabled} onChange={voice.setEnabled} />
           </Row>
         </section>
 

@@ -122,7 +122,7 @@ export function HomePage() {
       )}
 
       {latest ? (
-        <button className="nc-next" onClick={() => navigate(`/review/${latest.id}?debrief=1`)}>
+        <button className="nc-next" onClick={() => navigate(`/coach/${latest.id}`)}>
           <span className={`result-chip ${outcome(latest) === 'w' ? 'win' : outcome(latest) === 'l' ? 'loss' : 'draw'}`}>
             {outcome(latest) === 'w' ? 'W' : outcome(latest) === 'l' ? 'L' : '½'}
           </span>

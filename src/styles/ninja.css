@@ -1725,3 +1725,151 @@ body .orientation-black coords.files coord:nth-child(odd) {
 .stats .st-think .faint {
   display: none;
 }
+
+/* ---------------------------------------------------------------- the coach's walkthrough */
+.walk-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 8px;
+}
+.walk-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.walk-dots {
+  display: flex;
+  gap: 5px;
+  margin-left: auto;
+}
+.walk-dot {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  background: transparent;
+}
+.walk-dot.brilliant,
+.walk-dot.great {
+  border-color: #26c2a3;
+}
+.walk-dot.mistake {
+  border-color: #ffa459;
+}
+.walk-dot.miss {
+  border-color: #ff7769;
+}
+.walk-dot.blunder {
+  border-color: #fa412d;
+}
+.walk-dot.past {
+  background: var(--line-strong);
+}
+.walk-dot.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scale(1.25);
+}
+.walk-panel .panel-body {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+}
+.walk-intro {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+.walk-score {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1.05rem;
+}
+.walk-score .faint {
+  margin-left: auto;
+  font-size: 0.86rem;
+}
+.walk-voice {
+  display: grid;
+  grid-auto-flow: column;
+  justify-content: start;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+div.walk-voice {
+  grid-auto-flow: row;
+}
+.walk-say {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  width: 100%;
+}
+.walk-face {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #4b3a9a;
+  font-size: 1.3rem;
+}
+.walk-say p {
+  margin: 0;
+  font-size: 1.12rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+.walk-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+.walk-go {
+  flex: 1;
+  justify-content: center;
+  gap: 8px;
+}
+.ctl-round {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--text);
+}
+.ctl-round.big {
+  width: 68px;
+  height: 68px;
+  background: var(--accent);
+  color: #fff;
+}
+@media (max-width: 900px) {
+  .focus-screen.walk-screen .board-column {
+    --board: min(100vw, calc(100dvh - 46px - max(230px, 28dvh)));
+  }
+}
+@media (min-width: 600px) and (max-width: 900px) {
+  .walk-say p {
+    font-size: 1.3rem;
+  }
+}
