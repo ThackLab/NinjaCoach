@@ -39,6 +39,10 @@ export interface BoardProps {
   free?: boolean;
   onChange?: (fen: string) => void;
   className?: string;
+  /** Animate this change (default yes); off for a jump to an unrelated position, which would send every piece flying. */
+  animate?: boolean;
+  /** How long a move takes to slide, in ms. */
+  animationMs?: number;
 }
 
 export interface BoardHandle {
@@ -92,7 +96,7 @@ export const Board = memo(
         check: p.check,
         coordinates: settings.coordinates && !names,
         viewOnly: p.viewOnly,
-        animation: { enabled: settings.animation && !settings.reduceMotion, duration: 180 },
+        animation: { enabled: settings.animation && !settings.reduceMotion && p.animate !== false, duration: p.animationMs ?? 180 },
         highlight: { lastMove: true, check: true, custom: p.highlights as Map<Key, string> | undefined },
         movable: {
           free: !!p.free,

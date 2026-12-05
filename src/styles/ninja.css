@@ -1873,3 +1873,22 @@ div.walk-voice {
     font-size: 1.3rem;
   }
 }
+/* The walkthrough's card sits just under the board, not floating in the middle. */
+.walk-panel .panel-body {
+  align-items: flex-start;
+}
+.walk-card {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.walk-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.95rem;
+  color: var(--text-dim);
+}
+.walk-head b {
+  color: var(--text);
+}

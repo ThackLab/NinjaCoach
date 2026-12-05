@@ -1,12 +1,12 @@
-// The coach's voice in the app: downloads the Kokoro model and Michael's
-// voice once (kept in the phone's cache after that), speaks coach lines
-// sentence by sentence (making the next while the last plays), and prepares
-// lines ahead of time, saving the audio, so a walkthrough can talk at once.
+// The coach's voice in the app. The Kokoro model and Michael's voice are
+// downloaded once (kept in the phone's cache after that) and run in a worker
+// thread, so the screen never freezes. The worker gets one sentence at a time:
+// what's being said now first, then what's coming up, then lines prepared in
+// the background. Every sentence made is saved, so it's never made twice.
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createStore, get, set } from 'idb-keyval';
 import { isAndroidApp } from '../platform';
-import type { Kokoro } from './kokoro';
 import { sentences, SAMPLE_RATE } from './text';
 
 const MODEL = 'kokoro-v1.0.int8.onnx';
@@ -14,7 +14,10 @@ const VOICE = 'am_michael.bin';
 /** Where the model lives: next to the web app; the Android app fetches it from the web app's address. */
 const BASE = isAndroidApp ? 'https://thacklab.github.io/NinjaCoach/voice/' : new URL('voice/', document.baseURI).href;
 const CACHE = 'ninjacoach-voice';
+const SPEED = 1.05;
+/** Saved speech, by sentence (the version in the key makes old audio go when the voice changes). */
 const clips = createStore('ninjacoach-voice-audio', 'clips');
+const key = (s: string) => `michael1|${s}`;
 
 type Status = 'off' | 'downloading' | 'loading' | 'ready' | 'error';
 
@@ -37,7 +40,7 @@ export const useVoice = create<VoiceState>()(
       error: '',
       setEnabled: (on) => {
         setState({ enabled: on });
-        if (on) void startVoice();
+        if (on) void startVoice().catch(() => undefined);
       },
     }),
     { name: 'ninjacoach.voice', partialize: (s) => ({ enabled: s.enabled }) },
@@ -55,7 +58,7 @@ async function fetchCached(url: string, onProgress?: (p: number) => void): Promi
     cache = null;
   }
   const res = await fetch(url);
-  if (!res.ok || !res.body) throw new Error(`Couldn't download the voice (${res.status})`);
+  if (!res.ok || !res.body) throw new Error(`couldn't download it (${res.status})`);
   const total = +(res.headers.get('content-length') ?? 0);
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -74,62 +77,138 @@ async function fetchCached(url: string, onProgress?: (p: number) => void): Promi
     o += c.length;
   }
   try {
-    await cache?.put(url, new Response(buf));
+    await cache?.put(url, new Response(buf.slice()));
   } catch {
     // No room to keep it: it will download again next time.
   }
   return buf.buffer;
 }
 
-let engine: Promise<Kokoro> | null = null;
+// ---------------------------------------------------------------- the worker and its queue
+
+let worker: Worker | null = null;
+let ready: Promise<void> | null = null;
+
+interface Job {
+  text: string;
+  priority: number;
+  resolve: (a: Float32Array) => void;
+  reject: (e: Error) => void;
+}
+const queue: Job[] = [];
+const pending = new Map<string, Promise<Float32Array>>();
+let busy: { id: number; job: Job } | null = null;
+let nextId = 1;
+
+function pump() {
+  if (busy || !worker || !queue.length) return;
+  queue.sort((a, b) => a.priority - b.priority);
+  const job = queue.shift()!;
+  busy = { id: nextId++, job };
+  worker.postMessage({ type: 'speak', id: busy.id, text: job.text, speed: SPEED });
+}
 
 /** Downloads (once) and loads the voice. */
-export function startVoice(): Promise<Kokoro> {
-  engine ??= (async () => {
+export function startVoice(): Promise<void> {
+  ready ??= (async () => {
     const st = useVoice.setState;
     try {
       st({ status: 'downloading', progress: 0, error: '' });
       const [model, voice] = await Promise.all([fetchCached(BASE + MODEL, (p) => st({ progress: p })), fetchCached(BASE + VOICE)]);
       st({ status: 'loading' });
-      const ort = await import('onnxruntime-web/wasm');
-      ort.env.wasm.wasmPaths = new URL('ort/', document.baseURI).href;
-      ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-      const { Kokoro } = await import('./kokoro');
-      const k = new Kokoro({ ort: ort as unknown as typeof import('onnxruntime-web'), model, voice });
-      await k.ready();
+      worker = new Worker(new URL('./voice.worker.ts', import.meta.url), { type: 'module' });
+      await new Promise<void>((resolve, reject) => {
+        worker!.onmessage = (e) => {
+          const m = e.data;
+          if (m.type === 'ready') resolve();
+          else if (m.type === 'error' && m.id === undefined) reject(new Error(m.error));
+          else if ((m.type === 'audio' || m.type === 'error') && busy && m.id === busy.id) {
+            const { job } = busy;
+            busy = null;
+            if (m.type === 'audio') job.resolve(m.audio as Float32Array);
+            else job.reject(new Error(m.error));
+            pump();
+          }
+        };
+        worker!.postMessage({ type: 'init', model, voice, wasmPaths: new URL('ort/', document.baseURI).href }, [model, voice]);
+      });
       st({ status: 'ready' });
-      return k;
     } catch (e) {
-      engine = null;
+      ready = null;
+      worker?.terminate();
+      worker = null;
       st({ status: 'error', error: e instanceof Error ? e.message : String(e) });
       throw e;
     }
   })();
-  return engine;
+  return ready;
 }
 
 export const voiceReady = () => useVoice.getState().status === 'ready';
 
-/** Speech for one sentence: saved audio if it was prepared, otherwise made now (and saved). */
-async function clip(sentence: string): Promise<Float32Array> {
-  try {
-    const saved = await get<ArrayBuffer>(sentence, clips);
-    if (saved) {
-      const pcm = new Int16Array(saved);
-      return Float32Array.from(pcm, (x) => x / 32767);
+const toPcm = (a: Float32Array) => Int16Array.from(a, (x) => Math.max(-1, Math.min(1, x)) * 32767).buffer;
+const fromPcm = (b: ArrayBuffer) => Float32Array.from(new Int16Array(b), (x) => x / 32767);
+
+/**
+ * Speech for one sentence: saved audio if there is some, otherwise made by
+ * the worker (0 = being said now, 1 = coming up, 2 = background) and saved.
+ */
+function clip(sentence: string, priority: number): Promise<Float32Array> {
+  const p = pending.get(sentence);
+  if (p) {
+    // Already on its way: if it's needed sooner now, move it up the queue.
+    const q = queue.find((j) => j.text === sentence);
+    if (q && priority < q.priority) q.priority = priority;
+    return p;
+  }
+  const made = (async () => {
+    try {
+      const saved = await get<ArrayBuffer>(key(sentence), clips);
+      if (saved) return fromPcm(saved);
+    } catch {
+      // Not saved: make it.
     }
-  } catch {
-    // No saved audio: make it.
-  }
-  const k = await startVoice();
-  const audio = await k.speak(sentence, 1.05);
-  try {
-    await set(sentence, Int16Array.from(audio, (x) => Math.max(-1, Math.min(1, x)) * 32767).buffer, clips);
-  } catch {
-    // Storage full: fine, it's only a cache.
-  }
-  return audio;
+    await startVoice();
+    const audio = await new Promise<Float32Array>((resolve, reject) => {
+      queue.push({ text: sentence, priority, resolve, reject });
+      pump();
+    });
+    try {
+      await set(key(sentence), toPcm(audio), clips);
+    } catch {
+      // Storage full: fine, it's only a cache.
+    }
+    return audio;
+  })();
+  pending.set(sentence, made);
+  void made.finally(() => pending.delete(sentence)).catch(() => undefined);
+  return made;
 }
+
+/** Starts making these lines now (for what's coming up next). */
+export function prefetch(lines: string[], priority = 1) {
+  if (!voiceReady()) return;
+  for (const l of lines) for (const s of sentences(l)) void clip(s, priority).catch(() => undefined);
+}
+
+let preparing = Promise.resolve();
+/** Makes and saves the audio for these lines in the background. */
+export function prepareLines(lines: string[]): Promise<void> {
+  preparing = preparing.then(async () => {
+    if (!voiceReady()) return;
+    for (const line of lines)
+      for (const s of sentences(line)) {
+        try {
+          await clip(s, 2);
+        } catch {
+          return;
+        }
+      }
+  });
+  return preparing;
+}
+
+// ---------------------------------------------------------------- playing it
 
 let ctx: AudioContext | null = null;
 let playing: AudioBufferSourceNode | null = null;
@@ -150,11 +229,6 @@ function play(samples: Float32Array, signal?: AbortSignal): Promise<void> {
     src.buffer = buf;
     src.connect(ctx.destination);
     playing = src;
-    const done = () => {
-      signal?.removeEventListener('abort', stop);
-      if (playing === src) playing = null;
-      resolve();
-    };
     const stop = () => {
       try {
         src.stop();
@@ -162,7 +236,11 @@ function play(samples: Float32Array, signal?: AbortSignal): Promise<void> {
         /* already stopped */
       }
     };
-    src.onended = done;
+    src.onended = () => {
+      signal?.removeEventListener('abort', stop);
+      if (playing === src) playing = null;
+      resolve();
+    };
     signal?.addEventListener('abort', stop);
     src.start();
   });
@@ -171,12 +249,12 @@ function play(samples: Float32Array, signal?: AbortSignal): Promise<void> {
 /** Says a coach line; resolves when it has been said (or stopped). */
 export async function say(text: string, signal?: AbortSignal): Promise<void> {
   const parts = sentences(text);
-  let next = parts.length ? clip(parts[0]) : null;
-  for (let i = 0; i < parts.length; i++) {
+  const audio = parts.map((s) => clip(s, 0));
+  for (const a of audio) {
     if (signal?.aborted) return;
-    const audio = await next!;
-    next = i + 1 < parts.length ? clip(parts[i + 1]) : null;
-    await play(audio, signal);
+    const samples = await a;
+    if (signal?.aborted) return;
+    await play(samples, signal);
   }
 }
 
@@ -186,21 +264,4 @@ export function stopSpeaking() {
   } catch {
     /* nothing playing */
   }
-}
-
-let preparing = Promise.resolve();
-/** Makes and saves the audio for these lines in the background, one at a time. */
-export function prepareLines(lines: string[]): Promise<void> {
-  preparing = preparing.then(async () => {
-    if (!voiceReady()) return;
-    for (const line of lines)
-      for (const s of sentences(line)) {
-        try {
-          if (!(await get(s, clips))) await clip(s);
-        } catch {
-          return;
-        }
-      }
-  });
-  return preparing;
 }

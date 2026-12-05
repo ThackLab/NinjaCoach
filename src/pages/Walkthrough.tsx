@@ -1,15 +1,15 @@
-// `#/coach/<game>`: the coach takes you through a game. Press play and it
-// runs on its own: the board goes to each key moment, plays your move with
-// its badge, shows what it allowed, then plays the better move, while the
-// coach says what's happening (in Michael's voice once it's switched on).
-// Tap pause any time; skip back and forward between moments.
+// `#/coach/<game>`: the coach takes you through a game. Press play and it runs
+// on its own: for each key moment the board goes there, plays your move with
+// its badge, plays out what it allowed and then the better move, while the
+// coach says what's happening. Every step sets the board itself, so pausing,
+// skipping or replaying never leaves it half-way.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { Pause, Play, RotateCcw, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-react';
 import { Board } from '../components/Board';
-import { boardBadge } from '../components/ClassIcon';
+import { ClassIcon, boardBadge } from '../components/ClassIcon';
 import { playUci } from '../lib/chess/utils';
 import { buildScript, scriptLines, type Step } from '../lib/coach/walkthrough';
 import { focusHabit } from '../lib/coach/debrief';
@@ -17,7 +17,7 @@ import { navigate } from '../lib/router';
 import { playSound, soundForSan } from '../lib/sound';
 import { getGame, getReview, type GameRecord } from '../lib/storage/db';
 import type { GameReview } from '../lib/review/types';
-import { prepareLines, say, startVoice, unlockAudio, useVoice } from '../lib/voice/coachVoice';
+import { prefetch, prepareLines, say, startVoice, stopSpeaking, unlockAudio, useVoice } from '../lib/voice/coachVoice';
 import { useRecentReviews } from '../state/summaries';
 import { useSync } from '../state/sync';
 
@@ -25,16 +25,23 @@ interface View {
   fen: string;
   lastMove?: [string, string];
   shapes: DrawShape[];
+  animate: boolean;
 }
 
-const wait = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => {
+const MOVE_MS = 950;
+
+function wait(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    const t = setTimeout(done, ms);
+    function done() {
       clearTimeout(t);
+      signal.removeEventListener('abort', done);
       resolve();
-    });
+    }
+    signal.addEventListener('abort', done);
   });
+}
 
 export function WalkthroughPage({ gameId, from }: { gameId: string; from?: number }) {
   const [data, setData] = useState<{ game: GameRecord; review: GameReview } | null | undefined>(undefined);
@@ -65,92 +72,24 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
   const [playing, setPlaying] = useState(false);
   const [started, setStarted] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [caption, setCaption] = useState('');
-  const [view, setView] = useState<View>(() => ({ fen: game.startFen, shapes: [] }));
-  const shown = useRef<{ ply: number; fen: string }>({ ply: 0, fen: game.startFen });
+  const [view, setView] = useState<View>(() => ({ fen: script.steps[0]?.fen ?? game.startFen, shapes: [], animate: false }));
+  const talking = useRef(false);
   const done = idx >= script.steps.length;
+  const step: Step | undefined = script.steps[Math.min(idx, script.steps.length - 1)];
+  const canTalk = voice.enabled && voice.status === 'ready' && !muted;
 
-  // Get the voice ready and its lines made while you look at the start screen.
+  // While you look at the start screen: load the voice and make its first lines.
   useEffect(() => {
-    if (voice.enabled) void startVoice().then(() => prepareLines(scriptLines(script)));
+    if (!voice.enabled) return;
+    void startVoice()
+      .then(() => {
+        prefetch(scriptLines(script).slice(0, 3), 1);
+        void prepareLines(scriptLines(script));
+      })
+      .catch(() => undefined);
   }, [voice.enabled, script]);
 
-  const fenAt = (ply: number) =>
-    ply < review.moves.length ? review.moves[ply].fenBefore : (review.moves[review.moves.length - 1]?.fenAfter ?? game.startFen);
-
-  const momentOf = (i: number) => {
-    let m = -1;
-    for (let k = 0; k <= Math.min(i, script.steps.length - 1); k++) {
-      const s = script.steps[k];
-      if (s.kind === 'goto' && s.moment !== undefined) m = s.moment;
-    }
-    return m;
-  };
-
-  /** Does what a step says on the board, in time with the coach. */
-  const act = async (step: Step, signal: AbortSignal) => {
-    if (step.kind === 'goto') {
-      const from = shown.current.ply;
-      // Walk forward through a few moves; jump if it's far or backwards.
-      if (step.ply > from && step.ply - from <= 8) {
-        for (let p = from; p < step.ply && !signal.aborted; p++) {
-          const m = review.moves[p];
-          setView({ fen: m.fenAfter, lastMove: [m.uci.slice(0, 2), m.uci.slice(2, 4)], shapes: [] });
-          playSound(soundForSan(m.san));
-          await wait(260, signal);
-        }
-      } else {
-        const prev = review.moves[step.ply - 1];
-        setView({ fen: fenAt(step.ply), lastMove: prev ? [prev.uci.slice(0, 2), prev.uci.slice(2, 4)] : undefined, shapes: [] });
-      }
-      shown.current = { ply: step.ply, fen: fenAt(step.ply) };
-      return;
-    }
-    if (step.kind === 'play') {
-      const c = new Chess(shown.current.fen);
-      const m = playUci(c, step.uci);
-      if (!m) return;
-      await wait(350, signal);
-      playSound(soundForSan(m.san));
-      setView({
-        fen: c.fen(),
-        lastMove: [m.from, m.to],
-        shapes: step.cls ? [{ orig: m.to as Key, customSvg: { html: boardBadge(step.cls) } }] : [],
-      });
-      return;
-    }
-    if (step.kind === 'line') {
-      const c = new Chess(fenAt(step.ply));
-      const first = step.ucis[0];
-      const brush = step.tone === 'good' ? 'green' : 'red';
-      setView({ fen: c.fen(), shapes: first ? [{ orig: first.slice(0, 2) as Key, dest: first.slice(2, 4) as Key, brush }] : [] });
-      await wait(900, signal);
-      for (const u of step.ucis) {
-        if (signal.aborted) return;
-        const m = playUci(c, u);
-        if (!m) break;
-        playSound(soundForSan(m.san));
-        setView({ fen: c.fen(), lastMove: [m.from, m.to], shapes: [] });
-        await wait(850, signal);
-      }
-    }
-  };
-
-  /** The coach's line: spoken when the voice is on, otherwise shown long enough to read. */
-  const talk = async (text: string | undefined, signal: AbortSignal) => {
-    if (!text) return;
-    setCaption(text);
-    if (!muted && voice.enabled && voice.status === 'ready') {
-      try {
-        await say(text, signal);
-        return;
-      } catch {
-        // Fall back to reading time.
-      }
-    }
-    await wait(Math.max(1400, text.split(/\s+/).length * 330), signal);
-  };
-
+  /** One step: set its board, then talk and play its moves together. */
   useEffect(() => {
     if (!playing) return;
     if (idx >= script.steps.length) {
@@ -158,27 +97,69 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
       markDebriefed(game.id);
       return;
     }
+    const s = script.steps[idx];
     const ctrl = new AbortController();
-    const step = script.steps[idx];
-    void (async () => {
-      await Promise.all([talk(step.say, ctrl.signal), act(step, ctrl.signal)]);
-      if (!ctrl.signal.aborted) {
-        await wait(350, ctrl.signal);
-        if (!ctrl.signal.aborted) setIdx((i) => i + 1);
-      }
-    })();
-    return () => ctrl.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, idx]);
+    const signal = ctrl.signal;
+    // What comes next starts being made now, so there's no gap.
+    if (canTalk)
+      prefetch(
+        script.steps.slice(idx + 1, idx + 4).map((x) => x.say),
+        1,
+      );
 
-  const jumpToMoment = (m: number) => {
-    const k = script.steps.findIndex((s) => s.kind === 'goto' && s.moment === m);
+    const arrow: DrawShape[] = s.arrow
+      ? [{ orig: s.arrow.uci.slice(0, 2) as Key, dest: s.arrow.uci.slice(2, 4) as Key, brush: s.arrow.tone === 'good' ? 'green' : 'red' }]
+      : [];
+    setView({ fen: s.fen, lastMove: s.lastMove, shapes: arrow, animate: false });
+
+    const board = async () => {
+      if (!s.moves?.length) return;
+      const c = new Chess(s.fen);
+      await wait(s.arrow ? 1100 : 600, signal);
+      for (let k = 0; k < s.moves.length; k++) {
+        if (signal.aborted) return;
+        const m = playUci(c, s.moves[k]);
+        if (!m) return;
+        playSound(soundForSan(m.san));
+        const badge: DrawShape[] = k === 0 && s.badge ? [{ orig: m.to as Key, customSvg: { html: boardBadge(s.badge) } }] : [];
+        setView({ fen: c.fen(), lastMove: [m.from, m.to], shapes: badge, animate: true });
+        await wait(MOVE_MS, signal);
+      }
+    };
+    const talk = async () => {
+      if (canTalk) {
+        talking.current = true;
+        try {
+          await say(s.say, signal);
+          return;
+        } catch {
+          // The voice failed: give time to read instead.
+        } finally {
+          talking.current = false;
+        }
+      }
+      await wait(Math.max(1600, s.say.split(/\s+/).length * 340), signal);
+    };
+    void (async () => {
+      await Promise.all([board(), talk()]);
+      await wait(500, signal);
+      if (!signal.aborted) setIdx((i) => i + 1);
+    })();
+    return () => {
+      ctrl.abort();
+      stopSpeaking();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, idx, canTalk]);
+
+  const momentNow = step?.moment ?? (idx === 0 ? -1 : script.moments.length);
+  const jump = (m: number) => {
+    const k = m < 0 ? 0 : m >= script.moments.length ? script.steps.length - 1 : script.steps.findIndex((s) => s.moment === m);
     if (k >= 0) {
       setIdx(k);
       setPlaying(true);
     }
   };
-  const moment = momentOf(idx);
   const opp = color === 'w' ? game.black : game.white;
   const me = color === 'w' ? review.white : review.black;
   const o = game.result === '1/2-1/2' ? 'Draw' : (game.result === '1-0') === (color === 'w') ? 'Win' : 'Loss';
@@ -194,12 +175,12 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
             vs {opp.name}
             {opp.elo ? ` (${opp.elo})` : ''}
           </span>
-          <span className="walk-dots" aria-label={`Moment ${moment + 1} of ${script.moments.length}`}>
+          <span className="walk-dots" aria-label={`Moment ${Math.max(0, momentNow) + 1} of ${script.moments.length}`}>
             {script.moments.map((m, i) => (
               <button
                 key={m.ply}
-                className={`walk-dot ${m.cls} ${i === moment ? 'on' : i < moment ? 'past' : ''}`}
-                onClick={() => jumpToMoment(i)}
+                className={`walk-dot ${m.cls} ${i === momentNow ? 'on' : i < momentNow ? 'past' : ''}`}
+                onClick={() => jump(i)}
                 aria-label={`Moment ${i + 1}`}
               />
             ))}
@@ -211,7 +192,15 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
           )}
         </div>
         <div className="board-row">
-          <Board fen={view.fen} orientation={color === 'w' ? 'white' : 'black'} viewOnly lastMove={view.lastMove} shapes={view.shapes} />
+          <Board
+            fen={view.fen}
+            orientation={color === 'w' ? 'white' : 'black'}
+            viewOnly
+            lastMove={view.lastMove}
+            shapes={view.shapes}
+            animate={view.animate}
+            animationMs={320}
+          />
         </div>
       </div>
       <div className="side-panel walk-panel">
@@ -241,17 +230,27 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
               ) : voice.status === 'loading' ? (
                 <div className="walk-voice faint">Getting the coach's voice ready…</div>
               ) : voice.status === 'error' ? (
-                <button className="walk-voice" onClick={() => void startVoice()}>
+                <button className="walk-voice" onClick={() => void startVoice().catch(() => undefined)}>
                   Couldn't get the voice ({voice.error}). Tap to try again.
                 </button>
-              ) : null}
+              ) : (
+                <div className="walk-voice faint">
+                  <Volume2 size={18} /> The coach will talk you through it.
+                </div>
+              )}
             </div>
           ) : (
-            <div className="walk-say">
-              <span className="walk-face" aria-hidden>
-                🥷
-              </span>
-              <p>{done ? "That's the game." : caption}</p>
+            <div className="walk-card">
+              <div className="walk-head">
+                {step?.head?.cls && <ClassIcon cls={step.head.cls} size={22} />}
+                <b>{done ? "That's the game" : step?.head?.text}</b>
+              </div>
+              <div className="walk-say">
+                <span className="walk-face" aria-hidden>
+                  🥷
+                </span>
+                <p>{done ? 'Tap Again to watch it once more, or Full review for every move.' : step?.say}</p>
+              </div>
             </div>
           )}
         </div>
@@ -273,7 +272,6 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
                 className="btn"
                 onClick={() => {
                   setIdx(0);
-                  shown.current = { ply: 0, fen: game.startFen };
                   setPlaying(true);
                 }}
               >
@@ -286,17 +284,20 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
             </>
           ) : (
             <>
-              <button className="ctl-round" onClick={() => jumpToMoment(Math.max(0, moment - 1))} aria-label="Previous moment">
+              <button className="ctl-round" onClick={() => jump(momentNow - 1)} aria-label="Previous moment">
                 <SkipBack size={22} />
               </button>
-              <button className="ctl-round big" onClick={() => setPlaying((p) => !p)} aria-label={playing ? 'Pause' : 'Play'}>
+              <button
+                className="ctl-round big"
+                onClick={() => {
+                  unlockAudio();
+                  setPlaying((p) => !p);
+                }}
+                aria-label={playing ? 'Pause' : 'Play'}
+              >
                 {playing ? <Pause size={28} /> : <Play size={28} />}
               </button>
-              <button
-                className="ctl-round"
-                onClick={() => jumpToMoment(moment + 1 < script.moments.length ? moment + 1 : moment)}
-                aria-label="Next moment"
-              >
+              <button className="ctl-round" onClick={() => jump(momentNow + 1)} aria-label="Next moment">
                 <SkipForward size={22} />
               </button>
             </>
