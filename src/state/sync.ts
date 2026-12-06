@@ -20,10 +20,10 @@ export type GameType = 'all' | 'rapid' | 'blitz' | 'bullet' | 'daily';
 export const TYPE_LABEL: Record<GameType, string> = { all: 'All', rapid: 'Rapid', blitz: 'Blitz', bullet: 'Bullet', daily: 'Daily' };
 const typeOf = (g: GameRecord) => timeClassOf(g) as GameType;
 
-/** Your chess.com games of the chosen kind, newest first, as many as the window (Sensei's games kept apart). */
 /** Games long enough to review (an abort or a resignation after a move or two isn't). */
 export const reviewable = (g: GameRecord) => g.moves.length >= 4;
 
+/** Your chess.com games of the chosen kind, newest first, as many as the window (Sensei's games kept apart). */
 export function windowGames(all: GameRecord[], keep: GameWindow, type: GameType): GameRecord[] {
   const mine = all
     .filter((g) => g.userColor && g.source !== 'bot' && (type === 'all' || typeOf(g) === type))

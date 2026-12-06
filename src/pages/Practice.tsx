@@ -5,7 +5,8 @@ import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { Board, type PromotionPiece } from '../components/Board';
 import { ClassIcon } from '../components/ClassIcon';
-import { deletePuzzle, getGame, listPuzzles, onDbChange, savePuzzle, type Puzzle } from '../lib/storage/db';
+import { deletePuzzle, getGame, savePuzzle, type Puzzle } from '../lib/storage/db';
+import { usePracticePuzzles } from '../state/practice';
 import { getAnalysisEngine } from '../lib/engine/manager';
 import { scoreToCp } from '../lib/engine/uci';
 import { cpToExpected } from '../lib/review/winprob';
@@ -25,7 +26,8 @@ const INTERVALS = [DAY, 3 * DAY, 7 * DAY, 16 * DAY, 35 * DAY, 90 * DAY];
 type Phase = 'solve' | 'checking' | 'correct' | 'wrong' | 'revealed';
 
 export function PracticePage() {
-  const [puzzles, setPuzzles] = useState<Puzzle[] | null>(null);
+  // Only the mistakes from the games chosen on the coach screen (your last 20).
+  const puzzles = usePracticePuzzles();
   const [current, setCurrent] = useState<Puzzle | null>(null);
   const [phase, setPhase] = useState<Phase>('solve');
   const [tried, setTried] = useState<string | null>(null);
@@ -36,12 +38,6 @@ export function PracticePage() {
   const [refutation, setRefutation] = useState<string | null>(null);
   /** Which check is current: an answer that arrives after you've moved on to another position is dropped. */
   const checking = useRef(0);
-
-  useEffect(() => {
-    const load = () => listPuzzles().then(setPuzzles);
-    void load();
-    return onDbChange(load);
-  }, []);
 
   const allDue = useMemo(() => (puzzles ?? []).filter((p) => p.due <= Date.now()).sort((a, b) => a.due - b.due), [puzzles]);
   const due = useMemo(() => allDue.filter((p) => !skipped.includes(p.id)), [allDue, skipped]);

@@ -7,6 +7,7 @@ import { persist } from 'zustand/middleware';
 import { listGames, onDbChange, type GameRecord } from '../lib/storage/db';
 import type { MateChance } from '../lib/coach/mates';
 import { useSummaries } from './summaries';
+import { useSync, windowGames } from './sync';
 
 const DAY = 86_400_000;
 const INTERVALS = [DAY, 3 * DAY, 7 * DAY, 16 * DAY, 35 * DAY];
@@ -52,9 +53,11 @@ export interface DrillItem extends MateChance {
   game?: GameRecord;
 }
 
-/** Every mate chance in your reviewed games (newest game first), and today's set. */
+/** Every mate chance in the games chosen on the coach screen (newest game first), and today's set. */
 export function useMateDrill(): { all: DrillItem[]; queue: DrillItem[]; doneToday: number; more: number } | null {
   const summaries = useSummaries();
+  const keep = useSync((s) => s.keep);
+  const type = useSync((s) => s.gameType);
   const [games, setGames] = useState<GameRecord[] | null>(null);
   useEffect(() => {
     const load = () => void listGames().then(setGames);
@@ -64,9 +67,10 @@ export function useMateDrill(): { all: DrillItem[]; queue: DrillItem[]; doneToda
   const { progress, day, doneToday } = useMateStore();
   return useMemo(() => {
     if (!summaries || !games) return null;
-    const byId = new Map(games.map((g) => [g.id, g]));
+    const byId = new Map(windowGames(games, keep, type).map((g) => [g.id, g]));
     const all: DrillItem[] = [...summaries.values()]
       .flatMap((s) => s.mates ?? [])
+      .filter((m) => byId.has(m.gameId))
       .map((m) => ({ ...m, game: byId.get(m.gameId) }))
       .sort((a, b) => (b.game?.createdAt ?? 0) - (a.game?.createdAt ?? 0) || a.ply - b.ply);
     const done = day === today() ? doneToday : [];
@@ -78,7 +82,7 @@ export function useMateDrill(): { all: DrillItem[]; queue: DrillItem[]; doneToda
     const waiting = [...due, ...fresh];
     const room = Math.max(0, DAILY - done.length);
     return { all, queue: waiting.slice(0, room), doneToday: done.length, more: Math.max(0, waiting.length - room) };
-  }, [summaries, games, progress, day, doneToday]);
+  }, [summaries, games, keep, type, progress, day, doneToday]);
 }
 
 /** Today's mates still to do, for the coach's home screen. */

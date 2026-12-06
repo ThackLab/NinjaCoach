@@ -1892,3 +1892,33 @@ div.walk-voice {
 .walk-head b {
   color: var(--text);
 }
+
+/* The coach's word on how your games are going (Home). */
+.nc-word {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  padding: 11px 14px 10px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+.nc-word-face {
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+.nc-word p {
+  margin: 0;
+  font-size: 0.87rem;
+  line-height: 1.4;
+}
+.nc-word-foot {
+  grid-column: 2;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.nc-word-foot .nc-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

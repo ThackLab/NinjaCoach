@@ -1,10 +1,15 @@
 // `#/`: the coach, on one screen. What it's doing (only while it works), the
 // game to go over next, your numbers for the games you've chosen (kind and
 // how many), the moves that matter, and four ways to train.
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Crosshair, Dumbbell, Map as MapIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Crosshair, Dumbbell, Map as MapIcon, Square, Volume2 } from 'lucide-react';
 import { ClassIcon } from '../components/ClassIcon';
 import { focusHabit } from '../lib/coach/debrief';
+import { formReport, ratingFor } from '../lib/coach/form';
+import { computeStats } from '../lib/stats';
+import { prepareLines, say, startVoice, stopSpeaking, unlockAudio, useVoice } from '../lib/voice/coachVoice';
+import { sentences } from '../lib/voice/text';
+import { useStatGames } from '../state/statGames';
 import { askBatteryExempt, canWorkLocked, isBatteryExempt } from '../lib/platform';
 import { navigate } from '../lib/router';
 import type { GameRecord } from '../lib/storage/db';
@@ -28,7 +33,6 @@ const MOMENT_KIND: Partial<Record<Classification, string>> = {
   blunder: 'blunder',
 };
 const opp = (g: GameRecord) => (g.userColor === 'w' ? g.black : g.white);
-const mine = (g: GameRecord) => (g.userColor === 'w' ? g.white : g.black);
 const outcome = (g: GameRecord) => (g.result === '1/2-1/2' ? 'd' : (g.result === '1-0') === (g.userColor === 'w') ? 'w' : 'l');
 
 /** Your newest games as one row of small squares: reviewed (with the result), being reviewed, or waiting. */
@@ -52,6 +56,72 @@ function GameTally({ games }: { games: GameRecord[] }) {
         );
       })}
     </div>
+  );
+}
+
+/** The coach's few words on how your chosen games are going, with a button to hear him say it. */
+function CoachWord({ text, prepare, habit }: { text: string; prepare: boolean; habit: boolean }) {
+  const voice = useVoice();
+  const [talking, setTalking] = useState(false);
+  const ctrl = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      ctrl.current?.abort();
+      stopSpeaking();
+    },
+    [],
+  );
+  // Its first sentence is made ahead (once the reviews are done), so it starts at once; the rest is
+  // made while that plays. Only the first, so it doesn't hold up the voice for the game walkthroughs.
+  useEffect(() => {
+    if (prepare && voice.status === 'ready') void prepareLines(sentences(text).slice(0, 1));
+  }, [prepare, voice.status, text]);
+
+  const hear = async () => {
+    if (talking) {
+      ctrl.current?.abort();
+      stopSpeaking();
+      setTalking(false);
+      return;
+    }
+    unlockAudio();
+    if (!voice.enabled) voice.setEnabled(true);
+    const c = new AbortController();
+    ctrl.current = c;
+    setTalking(true);
+    try {
+      await startVoice();
+      await say(text, c.signal);
+    } catch {
+      // No voice just now: the words are there to read.
+    } finally {
+      if (ctrl.current === c) setTalking(false);
+    }
+  };
+  const label = !talking
+    ? 'Hear it'
+    : voice.status === 'downloading'
+      ? `Getting the voice… ${Math.round(voice.progress * 100)}%`
+      : voice.status === 'loading'
+        ? 'Getting the voice…'
+        : 'Stop';
+  return (
+    <section className="nc-word">
+      <span className="nc-word-face" aria-hidden>
+        🥷
+      </span>
+      <p>{text}</p>
+      <div className="nc-word-foot">
+        {habit && (
+          <button className="nc-mini" onClick={() => navigate('/practice')}>
+            Practise it <ChevronRight size={14} />
+          </button>
+        )}
+        <button className="nc-mini" onClick={() => void hear()}>
+          {talking && label === 'Stop' ? <Square size={12} /> : <Volume2 size={14} />} {label}
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -83,9 +153,16 @@ export function HomePage() {
     return { t, acc: done.length ? acc / done.length : null, r };
   }, [done, summaries]);
   const habit = useMemo(() => (recent?.length ? focusHabit(recent) : null), [recent]);
-  const rated = (games ?? []).filter((g) => mine(g).elo);
-  const rating = rated[0] ? mine(rated[0]).elo! : null;
-  const ratingChange = rated.length > 1 ? rating! - mine(rated[rated.length - 1]).elo! : null;
+  // The same numbers as the Stats screen, for the coach's word and the rating.
+  const statGames = useStatGames();
+  const stats = useMemo(() => (statGames?.length ? computeStats(statGames) : null), [statGames]);
+  const word = useMemo(
+    () => (stats ? formReport(stats, { keep: sync.keep, type: sync.gameType }, habit) : null),
+    [stats, sync.keep, sync.gameType, habit],
+  );
+  const r = stats ? ratingFor(stats, sync.gameType) : null;
+  const rating = r?.now ?? null;
+  const ratingChange = r && r.series.length > 1 ? r.change : null;
   const backlog = useBacklog((st) => st.active);
   const failed = useReviewer((st) => Object.values(st.jobs).find((j) => j.status === 'error'));
   const pending = total > 0 && reviewed < total;
@@ -158,6 +235,8 @@ export function HomePage() {
       ) : (
         total > 0 && !working && <p className="faint nc-caught">All caught up. Your next chess.com game will be ready here.</p>
       )}
+
+      {word && <CoachWord text={word} prepare={!working} habit={!!habit} />}
 
       <section className="card-box nc-sum">
         <div className="nc-sum-head">
@@ -240,7 +319,7 @@ export function HomePage() {
         </button>
       </div>
 
-      {habit && (
+      {habit && !word && (
         <button className="nc-habit" onClick={() => navigate('/practice')}>
           <span aria-hidden>{habit.icon}</span>
           <span>
