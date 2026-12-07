@@ -143,15 +143,16 @@ export function HomePage() {
   const sums = useMemo(() => {
     const t: Partial<Record<Classification, number>> = {};
     let acc = 0;
-    const r = { w: 0, d: 0, l: 0 };
     for (const g of done) {
       const s = summaries!.get(g.id)!;
       for (const [k, v] of Object.entries(s.counts)) t[k as Classification] = (t[k as Classification] ?? 0) + (v ?? 0);
       acc += s.accuracy;
-      r[outcome(g)]++;
     }
+    // Results are chess.com's, for every chosen game: reviewed or not, however short.
+    const r = { w: 0, d: 0, l: 0 };
+    for (const g of games ?? []) r[outcome(g)]++;
     return { t, acc: done.length ? acc / done.length : null, r };
-  }, [done, summaries]);
+  }, [games, done, summaries]);
   const habit = useMemo(() => (recent?.length ? focusHabit(recent) : null), [recent]);
   // The same numbers as the Stats screen, for the coach's word and the rating.
   const statGames = useStatGames();
@@ -283,7 +284,7 @@ export function HomePage() {
         </div>
         {reviewedSoFar < total && (
           <p className="faint nc-sum-note">
-            From {done.length} of {total} games so far; the rest are being reviewed.
+            Accuracy and moves from {done.length} of {total} games so far.
           </p>
         )}
       </section>
