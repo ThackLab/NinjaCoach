@@ -27,6 +27,7 @@ A chess coach for your chess.com games. Give it your chess.com username and it d
   - **tactics:** brilliant and great moves, missed wins, missed mates, blunders, mistakes and inaccuracies a game, winning positions won and lost positions saved;
   - **openings** as White and as Black with results and accuracy, **castling** (how often, which side, how early, score with and without) and **style** (checks and captures a game, early queen moves, promotions);
   - **the mistakes that keep coming back.**
+- **Every mistake is taught step by step on the board.** Once you've answered a practice position (or tap *Teach me* on a mistake in a game review), the coach walks you through it: what your move allowed (the piece it left hanging, the threat it ignored, the fork it walked into), why the better move works (who attacks and who guards what, with arrows on the board, the threat it makes and what it stops), how it plays out move by move, then your turn to find the follow-up yourself, and the rule to remember. Tap *Hear it* on any step to have the coach say it.
 - **Practice and the mate drill use the same games** as everything else (your last 20 by default), so they're about how you play now. Positions from older games are kept and come back if you pick more games.
 - **One habit to work on:** the one that costs you the most over your last twelve games, whether it is coming up less often, and a link to practise it on positions from your own games.
 

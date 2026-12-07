@@ -1922,3 +1922,48 @@ div.walk-voice {
   align-items: center;
   gap: 5px;
 }
+
+/* ---------------------------------------------------------------- a lesson stepped through on the board */
+
+.teach {
+  display: grid;
+  gap: 8px;
+}
+.teach-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.teach-head .coach-label {
+  color: var(--text);
+  font-size: 0.72rem;
+}
+.teach-count {
+  font-size: 0.72rem;
+}
+.teach-text {
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.teach-moves {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 3px;
+  font-size: 0.84rem;
+  color: var(--text-faint);
+}
+.teach-moves li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.teach-moves li.now {
+  color: var(--text);
+}
+.teach-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -5,12 +5,12 @@ import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { Board, type PromotionPiece } from '../components/Board';
 import { ClassIcon } from '../components/ClassIcon';
-import { deletePuzzle, getGame, savePuzzle, type Puzzle } from '../lib/storage/db';
+import { deletePuzzle, getGame, getReview, savePuzzle, type Puzzle } from '../lib/storage/db';
 import { usePracticePuzzles } from '../state/practice';
 import { getAnalysisEngine } from '../lib/engine/manager';
 import { scoreToCp } from '../lib/engine/uci';
 import { cpToExpected } from '../lib/review/winprob';
-import { formatLine, legalDests, moveToUci, playUci } from '../lib/chess/utils';
+import { epd, formatLine, legalDests, moveToUci, playUci } from '../lib/chess/utils';
 import { navigate } from '../lib/router';
 import { playSound, soundForSan } from '../lib/sound';
 import type { Classification } from '../lib/review/types';
@@ -19,6 +19,9 @@ import { acceptsAlternative } from '../lib/learn/judge';
 import { PageHead } from '../components/ui';
 import { Moves, Rich, San } from '../components/Rich';
 import { useLearn } from '../state/learn';
+import { teachMoment } from '../lib/coach/teach';
+import { useTeach } from '../components/Teach';
+import type { GameReview } from '../lib/review/types';
 
 const DAY = 86_400_000;
 const INTERVALS = [DAY, 3 * DAY, 7 * DAY, 16 * DAY, 35 * DAY, 90 * DAY];
@@ -71,6 +74,45 @@ export function PracticePage() {
       alive = false;
     };
   }, [current]);
+  // The game's review, for the engine's lines at this moment (what your move allowed, and why the better move works).
+  const [review, setReview] = useState<{ gameId: string; review: GameReview | null } | null>(null);
+  useEffect(() => {
+    if (!current) return;
+    let alive = true;
+    void getReview(current.gameId).then((r) => alive && setReview({ gameId: current.gameId, review: r ?? null }));
+    return () => {
+      alive = false;
+    };
+  }, [current?.gameId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const answered = phase === 'correct' || phase === 'revealed';
+  const lesson = useMemo(() => {
+    if (!current || !answered || review?.gameId !== current.gameId) return null;
+    let played: string | null = null;
+    try {
+      played = moveToUci(new Chess(current.fen).move(current.playedSan));
+    } catch {
+      return null;
+    }
+    const r = review.review;
+    const before = r?.positions[current.ply];
+    const afterPos = r?.positions[current.ply + 1];
+    const sameBefore = before && epd(before.fen) === epd(current.fen) && before.lines[0]?.pv[0] === current.solution[0];
+    const c = new Chess(current.fen);
+    c.move(current.playedSan);
+    const sameAfter = afterPos && epd(afterPos.fen) === epd(c.fen()) && afterPos.lines[0]?.pv.length;
+    return teachMoment({
+      fen: current.fen,
+      you: current.color,
+      played,
+      best: sameBefore ? { pv: before.lines[0].pv, score: before.lines[0].score } : { pv: current.solution },
+      reply: sameAfter ? { pv: afterPos.lines[0].pv, score: afterPos.lines[0].score } : undefined,
+      fallbackRule: current.lesson?.rule,
+    });
+    // Built once per position and answer: the puzzle's own record changes when it's graded.
+  }, [current?.id, answered, review]); // eslint-disable-line react-hooks/exhaustive-deps
+  const teach = useTeach(lesson, current?.color ?? 'w');
+  const teaching = !!lesson && !!teach.view;
+
   const hints = useMemo(
     () =>
       current?.solution[0] && current.solutionSan[0]
@@ -246,19 +288,33 @@ export function PracticePage() {
           </span>
         </div>
         <div className="board-row">
-          {view && (
+          {teaching ? (
             <Board
-              highlights={hintHighlights}
-              fen={view.fen}
+              fen={teach.view!.fen}
               orientation={current.color === 'w' ? 'white' : 'black'}
-              movableColor={phase === 'solve' ? (current.color === 'w' ? 'white' : 'black') : undefined}
-              dests={dests}
-              lastMove={view.lastMove}
-              check={view.check}
-              shapes={shapes}
-              onMove={onMove}
-              viewOnly={phase !== 'solve'}
+              movableColor={teach.view!.movable ? (current.color === 'w' ? 'white' : 'black') : undefined}
+              dests={teach.view!.dests}
+              lastMove={teach.view!.lastMove}
+              check={teach.view!.check}
+              shapes={teach.view!.shapes}
+              onMove={teach.onMove}
+              viewOnly={!teach.view!.movable}
             />
+          ) : (
+            view && (
+              <Board
+                highlights={hintHighlights}
+                fen={view.fen}
+                orientation={current.color === 'w' ? 'white' : 'black'}
+                movableColor={phase === 'solve' ? (current.color === 'w' ? 'white' : 'black') : undefined}
+                dests={dests}
+                lastMove={view.lastMove}
+                check={view.check}
+                shapes={shapes}
+                onMove={onMove}
+                viewOnly={phase !== 'solve'}
+              />
+            )
           )}
         </div>
       </div>
@@ -272,10 +328,12 @@ export function PracticePage() {
         </div>
         <div className="panel-body">
           <div className="coach-card">
-            <div className="coach-top">
-              <span className="coach-step">{side} to move</span>
-              <ClassIcon cls={current.classification as Classification} size={18} />
-            </div>
+            {!teaching && (
+              <div className="coach-top">
+                <span className="coach-step">{side} to move</span>
+                <ClassIcon cls={current.classification as Classification} size={18} />
+              </div>
+            )}
             <h3 className="coach-title">
               {phase === 'solve' && 'Find the stronger move'}
               {phase === 'checking' && 'Checking…'}
@@ -320,7 +378,8 @@ export function PracticePage() {
                 <Rich text={`${refutation ?? 'That move doesn’t solve the position.'} Try again, or reveal the solution.`} />
               </p>
             )}
-            {(phase === 'correct' || phase === 'revealed') && (
+            {answered && teaching && teach.panel}
+            {answered && !teaching && (
               <>
                 <div className="coach-section">
                   <div className="coach-label">The line</div>
@@ -383,7 +442,7 @@ export function PracticePage() {
           </button>
           {(phase === 'correct' || phase === 'revealed') && (
             <button className="btn primary" onClick={next}>
-              Next ▶
+              {teaching ? 'Next position ▶' : 'Next ▶'}
             </button>
           )}
           {phase === 'solve' && (

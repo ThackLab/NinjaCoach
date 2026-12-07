@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, ChevronLeft, ChevronRight, Gauge, Microscope, Play, RotateCcw, SkipForward, X } from 'lucide-react';
+import { ArrowUpDown, ChevronLeft, ChevronRight, Gauge, GraduationCap, Microscope, Play, RotateCcw, SkipForward, X } from 'lucide-react';
 import { Chess } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
@@ -28,6 +28,8 @@ import { useSync } from '../state/sync';
 import { useSettings } from '../state/settings';
 import type { Score } from '../lib/engine/uci';
 import { CountUp, Moves, Rich, San } from '../components/Rich';
+import { teachMoment } from '../lib/coach/teach';
+import { useTeach } from '../components/Teach';
 
 const SUMMARY_CLASSES: Classification[] = CLASS_ORDER.filter((c) => c !== 'forced');
 const BAD: Classification[] = ['inaccuracy', 'mistake', 'miss', 'blunder'];
@@ -158,6 +160,8 @@ export function ReviewPage({
   const [retry, setRetry] = useState<RetryState | null>(null);
   const [guided, setGuided] = useState<Guided | null>(null);
   const [shop, setShop] = useState<Shop | null>(null);
+  /** "Teach me": one of your mistakes taught step by step on the board (over whatever else is open). */
+  const [teachPly, setTeachPly] = useState<number | null>(null);
   useEffect(() => {
     if (shop?.mode === 'watch' && shop.idx)
       bodyRef.current?.querySelector('.shop-steps li.now')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -303,6 +307,34 @@ export function ReviewPage({
     }
     return [];
   }, [review, job?.partial]);
+
+  const teachLesson = useMemo(() => {
+    if (!review || teachPly === null) return null;
+    const tm = review.moves[teachPly];
+    const before = review.positions[teachPly]?.lines[0];
+    const afterLine = review.positions[teachPly + 1]?.lines[0];
+    if (!tm || !before?.pv.length) return null;
+    return teachMoment({
+      fen: tm.fenBefore,
+      you: tm.color,
+      played: tm.uci,
+      best: { pv: before.pv, score: before.score },
+      reply: afterLine?.pv.length ? { pv: afterLine.pv, score: afterLine.score } : undefined,
+      fallbackRule: moveLesson(review, teachPly)?.info.rule,
+    });
+  }, [review, teachPly]);
+  const teach = useTeach(teachLesson, (teachPly !== null && review?.moves[teachPly]?.color) || 'w');
+  const teaching = !!teachLesson && !!teach.view;
+  // Moving to another move ends the lesson.
+  useEffect(() => {
+    if (teachPly !== null && cur !== teachPly) setTeachPly(null);
+  }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canTeach = (x: ReviewedMove | undefined) => !!x && BAD.includes(x.classification) && !!x.bestMove && x.bestMove !== x.uci;
+  const teachMe = (ply: number) => {
+    setLine(null);
+    setTeachPly(ply);
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
 
   // ---------------------------------------------------------------- board state
   const board = useMemo(() => {
@@ -624,7 +656,21 @@ export function ReviewPage({
   // ---------------------------------------------------------------- panel content
   let panel: React.ReactNode = null;
   const side = focus ?? game.userColor;
-  if (review && intro && !guided && lessons && side) {
+  if (review && teaching && teachPly !== null) {
+    panel = (
+      <div className="coach-card">
+        <span className="coach-step">
+          <MoveName m={review.moves[teachPly]} />
+        </span>
+        {teach.panel}
+        <div className="row">
+          <button className="btn small" onClick={() => setTeachPly(null)}>
+            Done
+          </button>
+        </div>
+      </div>
+    );
+  } else if (review && intro && !guided && lessons && side) {
     const talk = debriefIntro({ game, review, color: side }, lessons);
     const finish = () => {
       markDebriefed(gameId);
@@ -837,6 +883,11 @@ export function ReviewPage({
         )}
 
         <div className="row shop-foot">
+          {canTeach(sm) && (
+            <button className="btn" onClick={() => teachMe(shop.ply)}>
+              <GraduationCap size={14} /> Teach me
+            </button>
+          )}
           {guided ? (
             <button className="btn primary" onClick={() => guidedStep(guided.idx + 1)}>
               {guided.idx + 1 < guided.plies.length ? 'Next moment' : 'Finish'} <ChevronRight size={14} />
@@ -968,9 +1019,15 @@ export function ReviewPage({
             )}
             {lesson && <LessonBox title={lesson.info.title} rule={lesson.info.rule} theme={lesson.theme} />}
             <div className="row">
-              <button className="btn small" onClick={() => showLine(m.fenBefore, bestLineFor(m))}>
-                <Play size={14} /> Play the line
-              </button>
+              {canTeach(m) ? (
+                <button className="btn small primary" onClick={() => teachMe(cur)}>
+                  <GraduationCap size={14} /> Teach me why
+                </button>
+              ) : (
+                <button className="btn small" onClick={() => showLine(m.fenBefore, bestLineFor(m))}>
+                  <Play size={14} /> Play the line
+                </button>
+              )}
               {guided ? (
                 <button className="btn small primary" onClick={() => guidedStep(guided.idx + 1)}>
                   {guided.idx + 1 < guided.plies.length ? 'Next moment' : 'Finish'} <ChevronRight size={14} />
@@ -1010,6 +1067,11 @@ export function ReviewPage({
           {!['book', 'forced'].includes(m.classification) && (
             <button className="btn small primary" onClick={() => showMe(cur)}>
               <Play size={14} /> Show me
+            </button>
+          )}
+          {canTeach(m) && (
+            <button className="btn small primary" onClick={() => teachMe(cur)}>
+              <GraduationCap size={14} /> Teach me
             </button>
           )}
           {retryable && (
@@ -1056,19 +1118,33 @@ export function ReviewPage({
         {bar(top)}
         <div className="board-row">
           <EvalBar score={currentScore} flipped={orientation === 'black'} />
-          {board && (
+          {teaching && teach.view ? (
             <Board
-              fen={board.fen}
+              fen={teach.view.fen}
               orientation={orientation}
-              lastMove={board.lastMove}
-              check={board.check}
-              shapes={shapes}
-              highlights={highlights}
-              movableColor={board.movable && m ? (m.color === 'w' ? 'white' : 'black') : undefined}
-              dests={board.dests}
-              onMove={shop ? onShopMove : onRetryMove}
-              viewOnly={!board.movable}
+              lastMove={teach.view.lastMove}
+              check={teach.view.check}
+              shapes={teach.view.shapes}
+              movableColor={teach.view.movable ? (teach.you === 'w' ? 'white' : 'black') : undefined}
+              dests={teach.view.dests}
+              onMove={teach.onMove}
+              viewOnly={!teach.view.movable}
             />
+          ) : (
+            board && (
+              <Board
+                fen={board.fen}
+                orientation={orientation}
+                lastMove={board.lastMove}
+                check={board.check}
+                shapes={shapes}
+                highlights={highlights}
+                movableColor={board.movable && m ? (m.color === 'w' ? 'white' : 'black') : undefined}
+                dests={board.dests}
+                onMove={shop ? onShopMove : onRetryMove}
+                viewOnly={!board.movable}
+              />
+            )
           )}
         </div>
         {bar(bottom)}
