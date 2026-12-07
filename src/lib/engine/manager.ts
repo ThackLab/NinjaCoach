@@ -90,6 +90,9 @@ export class EnginePool {
 
 export function defaultPoolSize() {
   const n = hardwareThreads();
-  // Each engine holds its own WASM heap and hash table; phones have less memory to spare.
-  return Math.min(isMobile ? 3 : 6, Math.max(1, n - 1));
+  // Each engine holds its own WASM heap and hash table (about 100 MB): phones with plenty of
+  // memory (the browser reports 8 GB or more) run four side by side, small ones two, the rest three.
+  const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
+  const phone = memory >= 8 && n >= 8 ? 4 : memory <= 2 ? 2 : 3;
+  return Math.min(isMobile ? phone : 6, Math.max(1, n - 1));
 }

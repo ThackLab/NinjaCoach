@@ -24,6 +24,20 @@ export interface ReviewOptions {
   engineAt?: (k: number) => Engine;
   depth: number;
   multipv?: number;
+  /** Lines to find for position `i`, when it isn't the same for all (more where the coach shows alternatives). */
+  multipvAt?: (i: number) => number;
+  /**
+   * How the positions are shared out. 'stretches' (the default): each engine works through its own
+   * stretch of the game in order, so what it worked out for one position (its hash table) speeds up
+   * the next; one that finishes early takes over half of the longest stretch left. 'shared': one
+   * queue, each engine taking the next position.
+   */
+  order?: 'stretches' | 'shared';
+  /**
+   * After the pass, search again (deeper) the positions whose evaluations contradict each other
+   * (default true). The quick review leaves it off and puts them in its key-moment check instead.
+   */
+  consistency?: boolean;
   /** Hard cap per position in ms so pathological positions cannot stall a review. */
   maxTimeMs?: number;
   book?: OpeningBook | null;
@@ -93,6 +107,7 @@ export async function analysePositions(game: GameInput, opts: ReviewOptions): Pr
   const { fens, terminal } = buildPlies(game);
   const results: PositionEval[] = new Array(fens.length);
   const multipv = opts.multipv ?? 3;
+  const mpv = (i: number) => opts.multipvAt?.(i) ?? multipv;
   if (opts.only && opts.prior) {
     // Everything else as it was; only the chosen positions are searched again.
     const redo = new Set(opts.only);
@@ -110,7 +125,7 @@ export async function analysePositions(game: GameInput, opts: ReviewOptions): Pr
     await Promise.all(
       fens.map(async (fen, i) => {
         if (results[i]) return;
-        const hit = await opts.cache!.get(fen, opts.depth, multipv);
+        const hit = await opts.cache!.get(fen, opts.depth, mpv(i));
         if (hit) results[i] = finalDraw(hit, i);
       }),
     );
@@ -129,7 +144,7 @@ export async function analysePositions(game: GameInput, opts: ReviewOptions): Pr
       fen: game.startFen,
       moves: game.moves.slice(0, i),
       limits: { depth, movetime },
-      multipv,
+      multipv: mpv(i),
     });
     const onAbort = () => handle.stop();
     opts.signal?.addEventListener('abort', onAbort);
@@ -145,33 +160,50 @@ export async function analysePositions(game: GameInput, opts: ReviewOptions): Pr
       terminal: terminal[i],
     };
     // Saved as soon as it's done, so a review that gets interrupted picks up where it stopped.
-    if (depth >= opts.depth && !opts.signal?.aborted) void opts.cache?.put(pos, multipv, opts.depth);
+    if (depth >= opts.depth && !opts.signal?.aborted) void opts.cache?.put(pos, mpv(i), opts.depth);
     return finalDraw(pos, i);
   };
 
   const runQueue = async (queue: number[], depth: number, movetime: number | undefined, onDone: (i: number, p: PositionEval) => void) => {
+    const E = opts.engines.length;
+    // Each engine's own list of positions to do, in game order.
+    const lists: number[][] =
+      opts.order === 'shared'
+        ? []
+        : Array.from({ length: E }, (_, k) => queue.slice(Math.round((k * queue.length) / E), Math.round(((k + 1) * queue.length) / E)));
     let next = 0;
+    const take = (slot: number): number | undefined => {
+      if (opts.order === 'shared') return next < queue.length ? queue[next++] : undefined;
+      if (!lists[slot].length) {
+        // Done with its own stretch: take over the second half of the longest one left.
+        const longest = lists.reduce((a, b) => (b.length > a.length ? b : a));
+        if (!longest.length) return undefined;
+        lists[slot] = longest.splice(Math.ceil(longest.length / 2));
+        if (!lists[slot].length) lists[slot] = longest.splice(0);
+      }
+      return lists[slot].shift();
+    };
     await Promise.all(
       opts.engines.map(async (_, slot) => {
         const engine = () => opts.engineAt?.(slot) ?? opts.engines[slot];
         while (!opts.signal?.aborted) {
-          const k = next++;
-          if (k >= queue.length) return;
+          const i = take(slot);
+          if (i === undefined) return;
           let pos: PositionEval;
           try {
-            pos = await analyseOne(engine(), queue[k], depth, movetime);
+            pos = await analyseOne(engine(), i, depth, movetime);
           } catch (e) {
             if (!(e instanceof EngineFailed)) throw e;
             // Once more on a fresh engine; if that fails too, the review stops (and is tried again later)
             // rather than being saved with holes in it.
             try {
-              pos = await analyseOne(engine(), queue[k], depth, movetime);
+              pos = await analyseOne(engine(), i, depth, movetime);
             } catch (e2) {
               if (e2 instanceof EngineFailed) throw new Error('The engine stopped working. The review will try again.');
               throw e2;
             }
           }
-          onDone(queue[k], pos);
+          onDone(i, pos);
         }
       }),
     );
@@ -187,19 +219,8 @@ export async function analysePositions(game: GameInput, opts: ReviewOptions): Pr
   if (opts.signal?.aborted) throw new DOMException('Review cancelled', 'AbortError');
   if (opts.only) return results;
 
-  // Consistency pass: when the engine's own best move was played, the next
-  // position should evaluate about the same. A big jump means one of the two
-  // searches was unlucky (cut short, aspiration fail), so look again deeper.
-  const suspicious = new Set<number>();
-  for (let i = 0; i < game.moves.length; i++) {
-    const a = results[i];
-    const b = results[i + 1];
-    if (!a?.lines[0] || !b || b.terminal || a.lines[0].pv[0] !== game.moves[i]) continue;
-    if (Math.abs(winPercent(evalScore(a)) - winPercent(evalScore(b))) > 12) {
-      suspicious.add(i);
-      suspicious.add(i + 1);
-    }
-  }
+  if (opts.consistency === false) return results;
+  const suspicious = new Set(suspiciousPositions(game.moves, results));
   if (suspicious.size && suspicious.size <= Math.max(6, fens.length / 4)) {
     await runQueue([...suspicious], opts.depth + 2, opts.maxTimeMs ? opts.maxTimeMs * 3 : undefined, (i, pos) => {
       if (pos.depth >= (results[i]?.depth ?? 0)) results[i] = pos;
@@ -208,6 +229,25 @@ export async function analysePositions(game: GameInput, opts: ReviewOptions): Pr
     if (opts.signal?.aborted) throw new DOMException('Review cancelled', 'AbortError');
   }
   return results;
+}
+
+/**
+ * Positions whose evaluations contradict each other: when the engine's own best
+ * move was played, the next position should evaluate about the same. A big jump
+ * means one of the two searches was unlucky (cut short, aspiration fail).
+ */
+export function suspiciousPositions(moves: string[], results: (PositionEval | undefined)[]): number[] {
+  const out = new Set<number>();
+  for (let i = 0; i < moves.length; i++) {
+    const a = results[i];
+    const b = results[i + 1];
+    if (!a?.lines[0] || !b || b.terminal || a.lines[0].pv[0] !== moves[i]) continue;
+    if (Math.abs(winPercent(evalScore(a)) - winPercent(evalScore(b))) > 12) {
+      out.add(i);
+      out.add(i + 1);
+    }
+  }
+  return [...out].sort((a, b) => a - b);
 }
 
 function detectPhases(plies: Ply[], bookEnd: number): Phase[] {
@@ -239,6 +279,16 @@ function emptyCounts(): Record<Classification, number> {
  */
 export function keyPositions(review: GameReview, positions: PositionEval[], max = 40): number[] {
   const out = new Set<number>();
+  for (const ply of keyMoves(review, positions, max)) {
+    out.add(ply);
+    out.add(ply + 1);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** The moves (by ply) whose positions `keyPositions` looks at again, most important first. */
+export function keyMoves(review: GameReview, positions: PositionEval[], max = 40): number[] {
+  const out = new Set<number>();
   const take = new Set<Classification>(['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder']);
   const ranked = review.moves
     .map((m) => {
@@ -257,12 +307,15 @@ export function keyPositions(review: GameReview, positions: PositionEval[], max 
     })
     .filter((x) => x.weight > 0)
     .sort((a, b) => b.weight - a.weight);
+  // Each move brings two positions (before and after it); `max` counts positions.
+  const covered = new Set<number>();
   for (const { m } of ranked) {
-    if (out.size >= max) break;
+    if (covered.size >= max) break;
     out.add(m.ply);
-    out.add(m.ply + 1);
+    covered.add(m.ply);
+    covered.add(m.ply + 1);
   }
-  return [...out].sort((a, b) => a - b);
+  return [...out];
 }
 
 /** Turns position evaluations into a full review (pure - no engine access). */

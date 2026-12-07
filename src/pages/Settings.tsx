@@ -5,9 +5,11 @@ import { backupNow } from '../lib/backup';
 import { useSettings } from '../state/settings';
 import { PageHead } from '../components/ui';
 import { useSync } from '../state/sync';
-import { askBatteryExempt, canKeepFiles, canVibrate, canWorkLocked, isBatteryExempt } from '../lib/platform';
+import { askBatteryExempt, canKeepFiles, canVibrate, canWorkLocked, isBatteryExempt, isMobile } from '../lib/platform';
 import { navigate } from '../lib/router';
 import { useVoice } from '../lib/voice/coachVoice';
+import { typicalReviewSeconds, useReviewTimes } from '../state/reviewer';
+import { defaultPoolSize } from '../lib/engine/manager';
 
 function Row({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
   return (
@@ -27,6 +29,7 @@ export function SettingsPage() {
   const sync = useSync();
   const [name, setName] = useState(sync.username);
   const [exempt, setExempt] = useState(isBatteryExempt);
+  const reviewSecs = typicalReviewSeconds(useReviewTimes((st) => st.recent));
   useEffect(() => {
     const look = () => document.visibilityState === 'visible' && setExempt(isBatteryExempt());
     document.addEventListener('visibilitychange', look);
@@ -140,6 +143,12 @@ export function SettingsPage() {
           )}
           <Row title="Keep the screen on while reviewing">
             <Toggle checked={s.keepAwake} onChange={(keepAwake) => s.set({ keepAwake })} />
+          </Row>
+          <Row
+            title="How long a review takes"
+            desc={`${defaultPoolSize()} engines work on a game side by side on this ${isMobile ? 'phone' : 'device'}.`}
+          >
+            <span className="faint">{reviewSecs ? `About ${reviewSecs} s for a 40-move game` : 'Not timed yet'}</span>
           </Row>
         </section>
 
