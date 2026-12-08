@@ -29,7 +29,10 @@ describe('teachMoment', () => {
   it('says why the move was bad and what the piece was doing', () => {
     const s = lesson.steps[0];
     expect(s.kind).toBe('mistake');
-    expect(s.text).toContain('Your knight on e3 can be taken by their bishop on c1, and nothing of yours guards it.');
+    // Worded one of several ways; the facts are the same.
+    expect(s.text).toMatch(/knight on e3/);
+    expect(s.text).toMatch(/their bishop on c1 can (simply )?take it|can be taken by their bishop on c1/);
+    expect(s.text).toMatch(/[Nn]othing (of yours )?guards|is loose/);
     expect(s.text).toContain('On c2 it was safe (your bishop on f5 guarded it), and it was hitting the pawn on d4.');
     expect(s.arrows).toContainEqual({ from: 'c1', to: 'e3', tone: 'bad' });
   });
@@ -37,8 +40,13 @@ describe('teachMoment', () => {
   it('counts attackers and defenders for the better move', () => {
     const s = lesson.steps[1];
     expect(s.title).toBe('Why Bg7 is better');
-    expect(s.text).toContain('Now the pawn on d4 is attacked twice (your knight on c2 and bishop on g7) and guarded only once (their knight on b5).');
-    expect(s.text).toContain("Two against one: you're threatening to win it. (Nxd4, and if their knight takes back, Bxd4+ wins it with check.)");
+    expect(s.text).toMatch(
+      /the pawn on d4 is attacked twice \(your knight on c2 and bishop on g7\) and guarded only once \(their knight on b5\)|two attackers on the pawn on d4 \(your knight on c2 and bishop on g7\) against one guard \(their knight on b5\)/,
+    );
+    expect(s.text).toMatch(/threatening to win it|falls unless|set to win it/);
+    expect(s.text).toContain('(Nxd4, and if their knight takes back, Bxd4+ wins it with check.)');
+    // Nothing about losing material: the line wins the pawn.
+    expect(s.text).not.toMatch(/drop|lose|down/);
     expect(s.text).toContain('clears the way for you to castle');
     expect(s.arrows).toContainEqual({ from: 'b5', to: 'd4', tone: 'bad' });
     expect(s.arrows).toContainEqual({ from: 'g7', to: 'd4', tone: 'good' });
@@ -83,9 +91,12 @@ describe('teachMoment: a piece left under attack', () => {
       best: { pv: uci(fen, ['d5', 'd6', 'Nc3']), score: { type: 'cp', value: 60 } },
       reply: { pv: uci(c.fen(), ['cxd4']), score: { type: 'cp', value: -60 } },
     })!;
-    expect(lesson.steps[0].text).toContain(
-      'Your pawn on d4 was already under attack from their pawn on c5, and Qd2 does nothing about it: cxd4 takes it.',
-    );
+    expect(lesson.steps[0].text).toMatch(/pawn on d4/);
+    expect(lesson.steps[0].text).toMatch(/their pawn on c5/);
+    expect(lesson.steps[0].text).toMatch(/does nothing about it|ignores the attack/);
+    expect(lesson.steps[0].text).toMatch(/cxd4 takes it\./);
+    // The pawn it loses is said plainly; no filler about the evaluation after it.
+    expect(lesson.steps[0].text).not.toMatch(/costs you a little/);
     expect(lesson.steps[1].text).toContain('gets your pawn out of danger');
     expect(lesson.steps.at(-1)!.text).toContain('deal with it first');
   });

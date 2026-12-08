@@ -1780,88 +1780,39 @@ body .orientation-black coords.files coord:nth-child(odd) {
   align-items: center;
   padding: 12px 16px;
 }
-.walk-intro {
-  display: grid;
-  gap: 12px;
-  width: 100%;
+.walk-voice-btn.on {
+  color: var(--accent);
 }
-.walk-score {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 1.05rem;
-}
-.walk-score .faint {
-  margin-left: auto;
-  font-size: 0.86rem;
-}
-.walk-voice {
-  display: grid;
-  grid-auto-flow: column;
-  justify-content: start;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 12px;
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-}
-div.walk-voice {
-  grid-auto-flow: row;
-}
-.walk-say {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  width: 100%;
-}
-.walk-face {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: #4b3a9a;
-  font-size: 1.3rem;
-}
-.walk-say p {
+.walk-note {
   margin: 0;
-  font-size: 1.12rem;
-  line-height: 1.45;
+  font-size: 1.04rem;
+  line-height: 1.5;
   color: var(--text);
+}
+.walk-voice-note {
+  margin: 0;
+  font-size: 0.82rem;
 }
 .walk-controls {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 18px;
+  gap: 12px;
   padding: 10px 16px max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
 }
-.walk-go {
+/* Two big halves to tap: back and next. */
+.walk-tap {
   flex: 1;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  min-height: 52px;
+  font-size: 1rem;
 }
-.ctl-round {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--surface-3);
-  color: var(--text);
+.walk-tap:first-child {
+  flex: 0.6;
 }
-.ctl-round.big {
-  width: 68px;
-  height: 68px;
-  background: var(--accent);
-  color: #fff;
+.walk-tap:disabled {
+  opacity: 0.35;
 }
 @media (max-width: 900px) {
   .focus-screen.walk-screen .board-column {
@@ -1869,17 +1820,16 @@ div.walk-voice {
   }
 }
 @media (min-width: 600px) and (max-width: 900px) {
-  .walk-say p {
-    font-size: 1.3rem;
+  .walk-note {
+    font-size: 1.2rem;
   }
 }
-/* The walkthrough's card sits just under the board, not floating in the middle. */
 .walk-panel .panel-body {
   align-items: flex-start;
 }
 .walk-card {
   display: grid;
-  gap: 10px;
+  gap: 6px;
   width: 100%;
 }
 .walk-head {
@@ -1891,6 +1841,16 @@ div.walk-voice {
 }
 .walk-head b {
   color: var(--text);
+}
+.walk-count {
+  margin-left: auto;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.walk-sub {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-dim);
 }
 
 /* The coach's word on how your games are going (Home). */

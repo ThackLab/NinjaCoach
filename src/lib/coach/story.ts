@@ -5,7 +5,7 @@ import { Chess, type Color, type Square } from 'chess.js';
 import { PIECE_NAME, playUci } from '../chess/utils';
 import { describeMaterial, lineMaterial, moveMotifs } from '../chess/tactics';
 import { scoreToCp } from '../engine/uci';
-import { standing } from '../review/explain';
+import { type Phrases, bandClause, bandOf, bandRank, lineEnd, pickerFor } from './words';
 import { expectedFor } from '../review/winprob';
 import type { EngineLine, GameReview } from '../review/types';
 
@@ -48,6 +48,7 @@ export function captionMove(
   else if (motif.kind === 'develops') text = 'comes into play';
   else if (motif.kind === 'escapes') text = 'steps out of danger';
   else if (motif.kind === 'centre') text = `takes the centre square ${m.to}`;
+  else if (motif.kind === 'trade') text = `takes the ${PIECE_NAME[m.captured!]} on ${m.to}, an even trade`;
   else text = motif.text;
   const check = c.isCheckmate() ? '' : c.inCheck() && !/check/.test(text) ? ', with check' : '';
   return { caption: `${owner} ${piece} ${text}${check}.`, san: m.san, squares };
@@ -72,25 +73,27 @@ export function storyOf(base: string, line: string[], you: Color, max = 6, endSc
   return { base, steps, outcome: outcomeOf(base, line.slice(0, 12), you, endScore) };
 }
 
-/** What a line comes to: checkmate, material won or lost, or how the position stands. */
-export function outcomeOf(base: string, line: string[], you: Color, endScore?: EngineLine['score']): string {
+/** What a line comes to: checkmate, material won or lost, or how the position stands (worded by `p`, or varied by position). */
+export function outcomeOf(base: string, line: string[], you: Color, endScore?: EngineLine['score'], p?: Phrases): string {
+  const pick = pickerFor(p, `${base}|${line.join(' ')}`);
   const c = new Chess(base);
   for (const u of line) if (!playUci(c, u)) break;
-  if (c.isCheckmate()) return c.turn() === you ? 'It ends in checkmate: you lose.' : 'It ends in checkmate: you win.';
+  if (c.isCheckmate()) return lineEnd({ mate: c.turn() === you ? 'against' : 'for', delta: 0, what: '', ep: null }, pick);
+  if (endScore?.type === 'mate') {
+    const forYou = you === 'w' ? endScore.value > 0 : endScore.value < 0;
+    return lineEnd({ mate: forYou ? 'forcedFor' : 'forcedAgainst', delta: 0, what: '', ep: null }, pick);
+  }
   const mat = lineMaterial(base, line, you, line.length);
   const ep = endScore ? expectedFor(endScore, you) : null;
-  const where = ep !== null ? standing(ep) : null;
-  // A pawn either way matters less than where you stand, so say that first;
-  // and when the count disagrees with the engine (a line that stops in the
-  // middle of a trade, or a sacrifice), go by the engine.
-  const contradicts = ep !== null && ((mat.delta <= -2 && ep >= 0.5) || (mat.delta >= 2 && ep <= 0.5));
-  if (where && contradicts) return `You end up ${where}.`;
-  if (Math.abs(mat.delta) < 2 && where) return `You end up ${where}${mat.delta >= 1 ? ', a pawn up' : mat.delta <= -1 ? ', a pawn down' : ''}.`;
-  if (mat.delta <= -1)
-    return `In the end you lose ${describeMaterial(mat.delta, mat.wonPieces, mat.lostPieces)}${where ? ` and you're ${where}` : ''}.`;
-  if (mat.delta >= 1)
-    return `In the end you win ${describeMaterial(mat.delta, mat.wonPieces, mat.lostPieces)}${where ? ` and you're ${where}` : ''}.`;
-  return 'Material stays level.';
+  const what = mat.delta ? describeMaterial(mat.delta, mat.wonPieces, mat.lostPieces) : '';
+  const text = lineEnd({ mate: null, delta: Math.abs(mat.delta) < 1 ? 0 : mat.delta, what, ep }, pick);
+  // The count and the engine disagree (a sacrifice, or a line that stops mid-trade): say both.
+  if (ep !== null && Math.abs(mat.delta) >= 1) {
+    const r = bandRank(bandOf(ep));
+    if ((mat.delta > 0 && r <= 0) || (mat.delta < 0 && r >= 0))
+      return `${text.replace(/\.$/, '')}, but ${bandClause(bandOf(ep) as Parameters<typeof bandClause>[0], pick)}.`;
+  }
+  return text;
 }
 
 export interface Variation {

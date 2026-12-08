@@ -98,8 +98,8 @@ export function SettingsPage() {
                   : voice.status === 'error'
                     ? `Couldn't get the voice: ${voice.error}`
                     : voice.enabled
-                      ? 'Michael talks you through your games. The voice (90 MB) is kept on the phone and works offline.'
-                      : 'Michael talks you through your games. Downloads the voice once (90 MB), then works offline.'
+                      ? "Michael can read the coach's notes aloud: tap the speaker on a game. The voice (90 MB) is kept on the phone and works offline."
+                      : "Michael can read the coach's notes aloud. Downloads the voice once (90 MB), then works offline."
             }
           >
             <Toggle checked={voice.enabled} onChange={voice.setEnabled} />

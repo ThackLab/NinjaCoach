@@ -8,8 +8,17 @@ import { prepareLines, voiceReady } from './coachVoice';
 
 let running = false;
 
+/** Whether you've turned on reading the notes aloud (the speaker on a game's notes). */
+function readingAloud(): boolean {
+  try {
+    return localStorage.getItem('ninjacoach.readAloud') === '1';
+  } catch {
+    return false;
+  }
+}
+
 export async function prepareRecentWalkthroughs(n = 3) {
-  if (running || !voiceReady()) return;
+  if (running || !voiceReady() || !readingAloud()) return;
   running = true;
   try {
     const seen = useSync.getState().debriefed;

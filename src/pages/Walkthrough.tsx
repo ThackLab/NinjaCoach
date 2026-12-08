@@ -1,17 +1,18 @@
-// `#/coach/<game>`: the coach takes you through a game. Press play and it runs
-// on its own: for each key moment the board goes there, plays your move with
-// its badge, plays out what it allowed and then the better move, while the
-// coach says what's happening. Every step sets the board itself, so pausing,
-// skipping or replaying never leaves it half-way.
+// `#/coach/<game>`: your game's key moments, one card per tap. Tap ▶ (or swipe)
+// for the next card, ◀ to go back: each card sets the board, plays its move,
+// draws what it's about and shows the coach's note. The voice is optional: with
+// the speaker on, it reads each card as you get to it.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
-import { Pause, Play, RotateCcw, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
 import { Board } from '../components/Board';
 import { ClassIcon, boardBadge } from '../components/ClassIcon';
+import { Rich } from '../components/Rich';
 import { playUci } from '../lib/chess/utils';
-import { buildScript, scriptLines, type Step } from '../lib/coach/walkthrough';
+import { buildScript, scriptLines, voiceLine, type Step } from '../lib/coach/walkthrough';
+import type { Tone } from '../lib/coach/teach';
 import { focusHabit } from '../lib/coach/debrief';
 import { navigate } from '../lib/router';
 import { playSound, soundForSan } from '../lib/sound';
@@ -28,7 +29,9 @@ interface View {
   animate: boolean;
 }
 
-const MOVE_MS = 950;
+const MOVE_MS = 750;
+const BRUSH: Record<Tone, string> = { good: 'green', bad: 'red', info: 'blue' };
+const READ_KEY = 'ninjacoach.readAloud';
 
 function wait(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -41,6 +44,24 @@ function wait(ms: number, signal: AbortSignal) {
     }
     signal.addEventListener('abort', done);
   });
+}
+
+const arrowsOf = (xs: Step['arrows']): DrawShape[] => (xs ?? []).map((a) => ({ orig: a.from as Key, dest: a.to as Key, brush: BRUSH[a.tone] }));
+const marksOf = (xs: Step['marks']): DrawShape[] => (xs ?? []).map((m) => ({ orig: m.square as Key, brush: BRUSH[m.tone] }));
+
+function readPref(): boolean {
+  try {
+    return localStorage.getItem(READ_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+function savePref(on: boolean) {
+  try {
+    localStorage.setItem(READ_KEY, on ? '1' : '0');
+  } catch {
+    // Not kept: it's only a preference.
+  }
 }
 
 export function WalkthroughPage({ gameId, from }: { gameId: string; from?: number }) {
@@ -68,104 +89,114 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
   const script = useMemo(() => buildScript(game, review, color, { habit, from }), [game, review, color, habit, from]);
   const voice = useVoice();
   const markDebriefed = useSync((s) => s.markDebriefed);
-  const [idx, setIdx] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [started, setStarted] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [view, setView] = useState<View>(() => ({ fen: script.steps[0]?.fen ?? game.startFen, shapes: [], animate: false }));
-  const talking = useRef(false);
-  const done = idx >= script.steps.length;
-  const step: Step | undefined = script.steps[Math.min(idx, script.steps.length - 1)];
-  const canTalk = voice.enabled && voice.status === 'ready' && !muted;
+  const [idx, setIdx] = useState(script.start);
+  const [readAloud, setReadAloud] = useState(readPref);
+  const [view, setView] = useState<View>(() => ({ fen: script.steps[script.start]?.fen ?? game.startFen, shapes: [], animate: false }));
+  const last = script.steps.length - 1;
+  const step = script.steps[Math.min(idx, last)];
+  const talking = readAloud && voice.enabled && voice.status === 'ready';
 
-  // While you look at the start screen: load the voice and make its first lines.
+  // Each card: set its board, play its moves, then draw what the note is about.
   useEffect(() => {
-    if (!voice.enabled) return;
-    void startVoice()
-      .then(() => {
-        prefetch(scriptLines(script).slice(0, 3), 1);
-        void prepareLines(scriptLines(script));
-      })
-      .catch(() => undefined);
-  }, [voice.enabled, script]);
-
-  /** One step: set its board, then talk and play its moves together. */
-  useEffect(() => {
-    if (!playing) return;
-    if (idx >= script.steps.length) {
-      setPlaying(false);
-      markDebriefed(game.id);
-      return;
-    }
     const s = script.steps[idx];
+    if (!s) return;
     const ctrl = new AbortController();
     const signal = ctrl.signal;
-    // What comes next starts being made now, so there's no gap.
-    if (canTalk)
-      prefetch(
-        script.steps.slice(idx + 1, idx + 4).map((x) => x.say),
-        1,
-      );
-
-    const arrow: DrawShape[] = s.arrow
-      ? [{ orig: s.arrow.uci.slice(0, 2) as Key, dest: s.arrow.uci.slice(2, 4) as Key, brush: s.arrow.tone === 'good' ? 'green' : 'red' }]
-      : [];
-    setView({ fen: s.fen, lastMove: s.lastMove, shapes: arrow, animate: false });
-
-    const board = async () => {
-      if (!s.moves?.length) return;
-      const c = new Chess(s.fen);
-      await wait(s.arrow ? 1100 : 600, signal);
-      for (let k = 0; k < s.moves.length; k++) {
-        if (signal.aborted) return;
-        const m = playUci(c, s.moves[k]);
-        if (!m) return;
-        playSound(soundForSan(m.san));
-        const badge: DrawShape[] = k === 0 && s.badge ? [{ orig: m.to as Key, customSvg: { html: boardBadge(s.badge) } }] : [];
-        setView({ fen: c.fen(), lastMove: [m.from, m.to], shapes: badge, animate: true });
-        await wait(MOVE_MS, signal);
-      }
-    };
-    const talk = async () => {
-      if (canTalk) {
-        talking.current = true;
-        try {
-          await say(s.say, signal);
-          return;
-        } catch {
-          // The voice failed: give time to read instead.
-        } finally {
-          talking.current = false;
-        }
-      }
-      await wait(Math.max(1600, s.say.split(/\s+/).length * 340), signal);
-    };
+    setView({ fen: s.fen, lastMove: s.lastMove, shapes: arrowsOf(s.lead), animate: false });
     void (async () => {
-      await Promise.all([board(), talk()]);
-      await wait(500, signal);
-      if (!signal.aborted) setIdx((i) => i + 1);
+      let shapes: DrawShape[] = [];
+      let at = s.fen;
+      let lastMove = s.lastMove;
+      if (s.moves?.length) {
+        await wait(s.lead?.length ? 650 : 300, signal);
+        const c = new Chess(s.fen);
+        for (let k = 0; k < s.moves.length; k++) {
+          if (signal.aborted) return;
+          const m = playUci(c, s.moves[k]);
+          if (!m) break;
+          playSound(soundForSan(m.san));
+          if (k === 0 && s.badge) shapes = [{ orig: m.to as Key, customSvg: { html: boardBadge(s.badge) } }];
+          at = c.fen();
+          lastMove = [m.from, m.to];
+          setView({ fen: at, lastMove, shapes, animate: true });
+          if (k < s.moves.length - 1) await wait(MOVE_MS, signal);
+        }
+        await wait(350, signal);
+      }
+      if (signal.aborted) return;
+      setView({ fen: at, lastMove, shapes: [...shapes, ...arrowsOf(s.arrows), ...marksOf(s.marks)], animate: false });
     })();
+    if (s.kind === 'end') markDebriefed(game.id);
+    return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idx, script]);
+
+  // The voice, when it's on: reads the card, and gets the next ones ready.
+  useEffect(() => {
+    if (!talking) return;
+    const s = script.steps[idx];
+    if (!s) return;
+    const ctrl = new AbortController();
+    prefetch(script.steps.slice(idx + 1, idx + 3).map(voiceLine), 1);
+    void say(voiceLine(s), ctrl.signal).catch(() => undefined);
     return () => {
       ctrl.abort();
       stopSpeaking();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, idx, canTalk]);
+  }, [idx, talking, script]);
+  useEffect(() => {
+    if (voice.enabled && readAloud)
+      void startVoice().then(
+        () => void prepareLines(scriptLines(script)),
+        () => undefined,
+      );
+  }, [voice.enabled, readAloud, script]);
 
-  const momentNow = step?.moment ?? (idx === 0 ? -1 : script.moments.length);
-  const jump = (m: number) => {
-    const k = m < 0 ? 0 : m >= script.moments.length ? script.steps.length - 1 : script.steps.findIndex((s) => s.moment === m);
-    if (k >= 0) {
-      setIdx(k);
-      setPlaying(true);
-    }
+  const go = (i: number) => setIdx(Math.max(0, Math.min(last, i)));
+  const next = () => go(idx + 1);
+  const back = () => go(idx - 1);
+  const toggleVoice = () => {
+    unlockAudio();
+    const on = !readAloud;
+    setReadAloud(on);
+    savePref(on);
+    if (on && !voice.enabled) voice.setEnabled(true);
+    if (!on) stopSpeaking();
   };
+
+  // Arrow keys, and swipes across the screen.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') setIdx((i) => Math.min(last, i + 1));
+      if (e.key === 'ArrowLeft') setIdx((i) => Math.max(0, i - 1));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [last]);
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStart = (e: React.TouchEvent) => (touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY });
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const t = touch.current;
+    touch.current = null;
+    if (!t) return;
+    const dx = e.changedTouches[0].clientX - t.x;
+    const dy = e.changedTouches[0].clientY - t.y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) (dx < 0 ? next : back)();
+  };
+
+  const momentNow = step?.moment ?? (step?.kind === 'end' ? script.moments.length : -1);
   const opp = color === 'w' ? game.black : game.white;
-  const me = color === 'w' ? review.white : review.black;
-  const o = game.result === '1/2-1/2' ? 'Draw' : (game.result === '1-0') === (color === 'w') ? 'Win' : 'Loss';
+  const check = useMemo(() => {
+    try {
+      return new Chess(view.fen).inCheck();
+    } catch {
+      return false;
+    }
+  }, [view.fen]);
+  const loadingVoice = readAloud && voice.enabled && (voice.status === 'downloading' || voice.status === 'loading');
 
   return (
-    <div className="game-layout focus-screen walk-screen">
+    <div className="game-layout focus-screen walk-screen" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
       <div className="board-column">
         <div className="walk-top">
           <button className="icon-btn" onClick={() => (history.length > 1 ? history.back() : navigate('/'))} aria-label="Close">
@@ -180,16 +211,19 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
               <button
                 key={m.ply}
                 className={`walk-dot ${m.cls} ${i === momentNow ? 'on' : i < momentNow ? 'past' : ''}`}
-                onClick={() => jump(i)}
+                onClick={() => go(script.steps.findIndex((s) => s.moment === i))}
                 aria-label={`Moment ${i + 1}`}
               />
             ))}
           </span>
-          {voice.enabled && (
-            <button className="icon-btn" onClick={() => setMuted((x) => !x)} aria-label={muted ? 'Unmute the coach' : 'Mute the coach'}>
-              {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
-            </button>
-          )}
+          <button
+            className={`icon-btn walk-voice-btn ${readAloud ? 'on' : ''}`}
+            onClick={toggleVoice}
+            aria-label={readAloud ? 'Stop reading the notes aloud' : 'Read the notes aloud'}
+            aria-pressed={readAloud}
+          >
+            {loadingVoice ? <Loader2 size={18} className="spin" /> : readAloud ? <Volume2 size={20} /> : <VolumeX size={20} />}
+          </button>
         </div>
         <div className="board-row">
           <Board
@@ -197,108 +231,55 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
             orientation={color === 'w' ? 'white' : 'black'}
             viewOnly
             lastMove={view.lastMove}
+            check={check}
             shapes={view.shapes}
             animate={view.animate}
-            animationMs={320}
+            animationMs={280}
           />
         </div>
       </div>
       <div className="side-panel walk-panel">
         <div className="panel-body">
-          {!started ? (
-            <div className="walk-intro">
-              <div className="walk-score">
-                <span className={`result-chip ${o === 'Win' ? 'win' : o === 'Loss' ? 'loss' : 'draw'}`}>
-                  {o === 'Win' ? 'W' : o === 'Loss' ? 'L' : '½'}
-                </span>
-                <b>{Math.round(me.accuracy)}% accuracy</b>
-                <span className="faint">
-                  {script.moments.length} moment{script.moments.length === 1 ? '' : 's'} to go over
-                </span>
-              </div>
-              {!voice.enabled ? (
-                <button className="walk-voice" onClick={() => voice.setEnabled(true)}>
-                  <Volume2 size={18} /> Turn on the coach's voice <span className="faint">(90 MB, once)</span>
-                </button>
-              ) : voice.status === 'downloading' ? (
-                <div className="walk-voice">
-                  Downloading the coach's voice… {Math.round(voice.progress * 100)}%
-                  <div className="progress">
-                    <div style={{ width: `${voice.progress * 100}%` }} />
-                  </div>
-                </div>
-              ) : voice.status === 'loading' ? (
-                <div className="walk-voice faint">Getting the coach's voice ready…</div>
-              ) : voice.status === 'error' ? (
-                <button className="walk-voice" onClick={() => void startVoice().catch(() => undefined)}>
-                  Couldn't get the voice ({voice.error}). Tap to try again.
-                </button>
-              ) : (
-                <div className="walk-voice faint">
-                  <Volume2 size={18} /> The coach will talk you through it.
-                </div>
-              )}
+          <div className="walk-card" aria-live="polite">
+            <div className="walk-head">
+              {step?.head?.cls && <ClassIcon cls={step.head.cls} size={20} />}
+              <b>{step?.head?.text}</b>
+              <span className="walk-count faint">
+                {idx + 1}/{script.steps.length}
+              </span>
             </div>
-          ) : (
-            <div className="walk-card">
-              <div className="walk-head">
-                {step?.head?.cls && <ClassIcon cls={step.head.cls} size={22} />}
-                <b>{done ? "That's the game" : step?.head?.text}</b>
+            {step?.head?.sub && (
+              <div className="walk-sub">
+                <Rich text={step.head.sub} />
               </div>
-              <div className="walk-say">
-                <span className="walk-face" aria-hidden>
-                  🥷
-                </span>
-                <p>{done ? 'Tap Again to watch it once more, or Full review for every move.' : step?.say}</p>
-              </div>
-            </div>
-          )}
+            )}
+            <p className="walk-note">
+              <Rich text={step?.say ?? ''} />
+            </p>
+            {loadingVoice && (
+              <p className="faint walk-voice-note">
+                Getting the voice ready{voice.status === 'downloading' ? ` (${Math.round(voice.progress * 100)}%)` : ''}…
+              </p>
+            )}
+          </div>
         </div>
         <div className="walk-controls">
-          {!started ? (
-            <button
-              className="btn primary big walk-go"
-              onClick={() => {
-                unlockAudio();
-                setStarted(true);
-                setPlaying(true);
-              }}
-            >
-              <Play size={20} /> Play
-            </button>
-          ) : done ? (
+          {step?.kind === 'end' ? (
             <>
-              <button
-                className="btn"
-                onClick={() => {
-                  setIdx(0);
-                  setPlaying(true);
-                }}
-              >
+              <button className="btn walk-tap" onClick={() => go(0)}>
                 <RotateCcw size={18} /> Again
               </button>
-              <span className="spacer" />
-              <button className="btn primary" onClick={() => navigate(`/review/${game.id}`)}>
-                Full review
+              <button className="btn primary walk-tap" onClick={() => navigate(`/review/${game.id}`)}>
+                Every move
               </button>
             </>
           ) : (
             <>
-              <button className="ctl-round" onClick={() => jump(momentNow - 1)} aria-label="Previous moment">
-                <SkipBack size={22} />
+              <button className="btn walk-tap" onClick={back} disabled={idx === 0} aria-label="Back">
+                <ChevronLeft size={22} />
               </button>
-              <button
-                className="ctl-round big"
-                onClick={() => {
-                  unlockAudio();
-                  setPlaying((p) => !p);
-                }}
-                aria-label={playing ? 'Pause' : 'Play'}
-              >
-                {playing ? <Pause size={28} /> : <Play size={28} />}
-              </button>
-              <button className="ctl-round" onClick={() => jump(momentNow + 1)} aria-label="Next moment">
-                <SkipForward size={22} />
+              <button className="btn primary walk-tap" onClick={next} aria-label="Next">
+                <ChevronRight size={22} />
               </button>
             </>
           )}

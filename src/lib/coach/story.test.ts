@@ -15,13 +15,16 @@ describe('show-me stories', () => {
   it('tells how a line ends', () => {
     // Scholar's mate from Black's side.
     const fen = 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4';
-    expect(outcomeOf(fen, ['h5f7'], 'b')).toBe('It ends in checkmate: you lose.');
+    expect(outcomeOf(fen, ['h5f7'], 'b')).toMatch(/mate/);
+    expect(outcomeOf(fen, ['h5f7'], 'b')).toMatch(/you|against/);
     const s = storyOf(fen, ['h5f7'], 'b');
     expect(s.steps[0].caption).toMatch(/^Their queen delivers checkmate/);
     // A pawn takes a queen that was left on d5.
-    expect(outcomeOf('4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1', ['e4d5'], 'w')).toBe('In the end you win a queen.');
-    expect(outcomeOf('4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1', ['e4d5'], 'b')).toBe('In the end you lose a queen.');
-    // A count that disagrees with the engine goes by the engine.
-    expect(outcomeOf('4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1', ['e4d5'], 'b', { type: 'cp', value: -150 })).toBe('You end up slightly better.');
+    expect(outcomeOf('4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1', ['e4d5'], 'w')).toMatch(/^(You win|You come out|That nets you|You pick up) a queen/);
+    expect(outcomeOf('4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1', ['e4d5'], 'b')).toMatch(/^(You lose|It costs you|You end up|You drop) a queen/);
+    // A count that disagrees with the engine says both.
+    expect(outcomeOf('4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1', ['e4d5'], 'b', { type: 'cp', value: -150 })).toMatch(
+      /a queen.*, but (you have a small edge|you're a touch better|it leans your way)\.$/,
+    );
   });
 });

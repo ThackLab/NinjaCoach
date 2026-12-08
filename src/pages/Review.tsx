@@ -14,7 +14,8 @@ import { playSound, soundForSan } from '../lib/sound';
 import { evalScore } from '../lib/review/classify';
 import { gameLessons, moveLesson, type GameLessons } from '../lib/review/lessons';
 import { hintsFor, refutationText } from '../lib/review/hints';
-import { bestIdeaSentence, standing } from '../lib/review/explain';
+import { bestIdeaSentence } from '../lib/review/explain';
+import { pickerFor, whereYouStand } from '../lib/coach/words';
 import { captionMove, momentVariations, type Variation } from '../lib/coach/story';
 import { CLASS_META, CLASS_ORDER, type Classification, type GameReview, type Phase, type ReviewedMove } from '../lib/review/types';
 import { expectedFor, scoreToExpected } from '../lib/review/winprob';
@@ -520,7 +521,7 @@ export function ReviewPage({
             : cur,
         );
       const theirs = captionMove(c.fen(), reply, you).caption;
-      const how = score ? ` Now you're ${standing(expectedFor(score, you))}.` : '';
+      const how = score ? ` ${whereYouStand(c.fen(), you, score, pickerFor(undefined, c.fen()))}` : '';
       playSound('move');
       setShop((cur) =>
         cur && same(cur.tinker)

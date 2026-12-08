@@ -9,7 +9,8 @@ import { createSingleEngine } from '../engine/manager';
 import { PIECE_NAME, playUci, sanLine } from '../chess/utils';
 import { hangingPieces } from '../chess/tactics';
 import { getOpeningBook } from '../chess/openings';
-import { bestIdeaSentence, standing, warningText } from '../review/explain';
+import { bestIdeaSentence, warningText } from '../review/explain';
+import { bandOf, bandSentence, pickerFor } from './words';
 import { hintsFor } from '../review/hints';
 import { expectedFor } from '../review/winprob';
 import type { PositionEval } from '../review/types';
@@ -193,7 +194,10 @@ export async function explainSenseiMove(startFen: string, moves: string[], you: 
     };
   }
   if (c.inCheck()) return { ...base, tone: 'warn', text: `${said} You are in check: you must deal with it.` };
-  const where = epBefore !== null && Math.abs(ep - epBefore) >= 0.1 ? ` Now you're ${standing(ep)}.` : '';
+  const where =
+    epBefore !== null && Math.abs(ep - epBefore) >= 0.1
+      ? ` ${bandSentence(bandOf(ep) as Parameters<typeof bandSentence>[0], pickerFor(undefined, fenBefore + uci))}`
+      : '';
   return { ...base, tone: 'info', text: `${said}${opening}${where}` };
 }
 

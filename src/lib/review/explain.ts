@@ -6,6 +6,7 @@ import { PIECE_NAME, PIECE_VALUE, formatLine, playUci } from '../chess/utils';
 import type { Score } from '../engine/uci';
 import { evalScore } from './classify';
 import type { Classification, PositionEval } from './types';
+import { pickerFor, swing, vary } from '../coach/words';
 
 export interface ExplainInput {
   classification: Classification;
@@ -85,13 +86,14 @@ function bestMoveIdea(p: PositionEval, color: Color, recaptureSquare?: string): 
   return first?.text ?? '';
 }
 
-/** What playing the best move would have kept, in words. */
-function keepPhrase(epBest: number): string {
-  if (epBest >= 0.85) return 'keeps you winning';
-  if (epBest >= 0.57) return 'keeps your advantage';
-  if (epBest > 0.43) return 'keeps the position balanced';
-  if (epBest > 0.15) return 'limits the damage';
-  return 'puts up the most resistance';
+/** What playing the best move would have kept, in words (varied by position, so it doesn't read the same every time). */
+function keepPhrase(epBest: number, seed = ''): string {
+  const v = (o: string[]) => vary(`${seed}|keep`, o);
+  if (epBest >= 0.85) return v(['keeps you winning', 'keeps the win in sight', 'keeps you well ahead']);
+  if (epBest >= 0.57) return v(['keeps your advantage', 'keeps your edge', 'keeps you on top']);
+  if (epBest > 0.43) return v(['keeps the position balanced', 'holds the balance', 'keeps it level']);
+  if (epBest > 0.15) return v(['limits the damage', 'keeps you in the fight']);
+  return v(['puts up the most resistance', 'makes them work hardest for it']);
 }
 
 /** A full sentence on why the engine's move is better - used by the guided lessons. */
@@ -100,7 +102,7 @@ export function bestIdeaSentence(before: PositionEval, color: Color, epBest: num
   if (!best) return '';
   const idea = bestMoveIdea(before, color, recaptureSquare);
   if (/\bwins\b|checkmate/.test(idea)) return `${best} ${idea}.`;
-  return `${best} ${idea ? `${idea} and ` : ''}${keepPhrase(epBest)}.`;
+  return `${best} ${idea ? `${idea} and ` : ''}${keepPhrase(epBest, before.fen)}.`;
 }
 
 /** Why a move is bad: what the opponent's best reply does to us. */
@@ -176,12 +178,9 @@ function bestGain(p: PositionEval, color: Color): number {
   return best ? lineMaterial(p.fen, best.pv, color, 10).delta : 0;
 }
 
-function evalShift(epBefore: number, epAfter: number): string {
-  const a = standing(epBefore);
-  const b = standing(epAfter);
-  if (a === b) return `You are still ${b}, but this makes your task harder.`;
-  if (epBefore >= 0.57 && epAfter < 0.57 && epAfter > 0.43) return 'Your advantage slips away and the position is now about equal.';
-  return `The position goes from ${a} to ${b}.`;
+function evalShift(epBefore: number, epAfter: number, seed: string): string {
+  const pick = pickerFor(undefined, seed);
+  return swing(epBefore, epAfter, pick) || pick('harder', ['It makes your task harder.', 'It gives a little away.', 'A small step back.']);
 }
 
 function sacrificeName(amount: number, piece?: PieceSymbol): string {
@@ -229,7 +228,7 @@ export function explainMove(input: ExplainInput): Explanation {
     case 'great': {
       const second = before.lines[1];
       const now = standing(input.epAfter);
-      const keep = input.epAfter >= 0.57 ? `keeps you ${now}` : input.epAfter > 0.43 ? 'holds the balance' : 'keeps you fighting';
+      const keep = keepPhrase(input.epAfter, before.fen);
       const secondStanding = standing(input.epSecond ?? 0.5);
       const alt = second?.san[0]
         ? secondStanding === now
@@ -288,7 +287,7 @@ export function explainMove(input: ExplainInput): Explanation {
         parts.push(why.text);
         if (best)
           parts.push(
-            `Best was ${best}, which ${/\bwins\b|checkmate/.test(idea) ? idea : `${idea ? `${idea} and ` : ''}${keepPhrase(input.epBefore)}`}.`,
+            `Best was ${best}, which ${/\bwins\b|checkmate/.test(idea) ? idea : `${idea ? `${idea} and ` : ''}${keepPhrase(input.epBefore, before.fen)}`}.`,
           );
       } else if (best && bestUci && input.recaptureSquare === bestUci.slice(2, 4) && input.downMaterial && input.lostPiece) {
         // The opponent just captured and we didn't take back.
@@ -301,10 +300,10 @@ export function explainMove(input: ExplainInput): Explanation {
         parts.push(`This misses ${best}, which ${idea}.`);
         extra.push('missedWin');
       } else {
-        parts.push(evalShift(input.epBefore, input.epAfter));
+        parts.push(evalShift(input.epBefore, input.epAfter, before.fen));
         if (best)
           parts.push(
-            `Best was ${best}, which ${/\bwins\b|checkmate/.test(idea) ? idea : `${idea ? `${idea} and ` : ''}${keepPhrase(input.epBefore)}`}.`,
+            `Best was ${best}, which ${/\bwins\b|checkmate/.test(idea) ? idea : `${idea ? `${idea} and ` : ''}${keepPhrase(input.epBefore, before.fen)}`}.`,
           );
       }
       return { headline: `${san} ${verdict}`, comment: parts.join(' '), tags: [...tags, ...why.tags, ...extra], squares: why.squares };

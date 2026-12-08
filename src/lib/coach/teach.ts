@@ -9,7 +9,7 @@ import { Chess, type Color, type Move, type PieceSymbol, type Square } from 'che
 import { PIECE_NAME, PIECE_VALUE, materialBalance, other, playUci } from '../chess/utils';
 import { TACTICAL, describeMaterial, flipTurn, hangingPieces, lineMaterial, moveMotifs, see, type Motif } from '../chess/tactics';
 import type { Score } from '../engine/uci';
-import { standing } from '../review/explain';
+import { type Phrases, type Picker, lineEnd, pickerFor, swing } from './words';
 import { expectedFor } from '../review/winprob';
 import { captionMove, outcomeOf } from './story';
 
@@ -80,6 +80,8 @@ export interface TeachInput {
   reply?: TeachLine;
   /** The general lesson for this kind of mistake, used when nothing more specific is found. */
   fallbackRule?: string;
+  /** Wordings already used nearby (a game's notes), so this lesson words things differently. */
+  p?: Phrases;
 }
 
 // ------------------------------------------------------------------ words
@@ -155,7 +157,7 @@ interface Finding {
   tag: string;
 }
 
-function whatItAllowed(fen: string, you: Color, played: Move, reply?: TeachLine): Finding | null {
+function whatItAllowed(fen: string, you: Color, played: Move, reply: TeachLine | undefined, pick: Picker): Finding | null {
   const them = other(you);
   const a = after(fen, [played.from + played.to + (played.promotion ?? '')])!;
   const replyMove = reply?.pv[0] ? moveOn(a.fen(), reply.pv[0]) : null;
@@ -165,7 +167,13 @@ function whatItAllowed(fen: string, you: Color, played: Move, reply?: TeachLine)
   if (isMateAgainst(reply?.score, you) && replyMove) {
     const n = Math.abs(reply!.score!.value);
     return {
-      text: n === 1 ? `It lets them mate you at once: ${replyMove.san}.` : `It walks into a forced mate in ${n}, starting with ${replyMove.san}.`,
+      text:
+        n === 1
+          ? pick('mateNow', [`It lets them mate you at once: ${replyMove.san}.`, `${replyMove.san} is mate in reply.`])
+          : pick('mateIn', [
+              `It walks into a forced mate in ${n}, starting with ${replyMove.san}.`,
+              `${replyMove.san} starts a forced mate in ${n}.`,
+            ]),
       arrows: replyArrow,
       marks: [],
       tag: 'allowsMate',
@@ -184,7 +192,11 @@ function whatItAllowed(fen: string, you: Color, played: Move, reply?: TeachLine)
     const text = played.captured
       ? `You take the ${name(played.captured)}, but ${byName} takes your ${piece} back, and a ${piece} is worth more than a ${name(played.captured)}.`
       : !guards.length
-        ? `Your ${piece} on ${played.to} can be taken by ${byName}, and nothing of yours guards it.`
+        ? pick('hangs', [
+            `Your ${piece} on ${played.to} can be taken by ${byName}, and nothing of yours guards it.`,
+            `On ${played.to} your ${piece} is loose: ${byName} can simply take it.`,
+            `Nothing guards your ${piece} on ${played.to}, and ${byName} can take it.`,
+          ])
         : value(a.get(by)!.type) < value(played.piece)
           ? `Your ${piece} on ${played.to} can be taken by ${byName}. You can take back, but a ${name(a.get(by)!.type)} for a ${piece} is a bad trade for you.`
           : `Your ${piece} on ${played.to} is attacked ${times(hit.length)} and guarded only ${times(guards.length)}, so they win it.`;
@@ -199,7 +211,10 @@ function whatItAllowed(fen: string, you: Color, played: Move, reply?: TeachLine)
     const by = cheapest(before, attackers(before, replyMove.to, them));
     const piece = name(replyMove.captured);
     return {
-      text: `Your ${piece} on ${replyMove.to} was already under attack${by ? ` from their ${name(before.get(by)!.type)} on ${by}` : ''}, and ${played.san} does nothing about it: ${replyMove.san} takes it.`,
+      text: pick('ignored', [
+        `Your ${piece} on ${replyMove.to} was already under attack${by ? ` from their ${name(before.get(by)!.type)} on ${by}` : ''}, and ${played.san} does nothing about it: ${replyMove.san} takes it.`,
+        `${played.san} ignores the attack on your ${piece} on ${replyMove.to}${by ? ` (their ${name(before.get(by)!.type)} on ${by} was hitting it)` : ''}, so ${replyMove.san} takes it.`,
+      ]),
       arrows: replyArrow,
       marks: [{ square: replyMove.to, tone: 'bad' }],
       tag: 'ignoredThreat',
@@ -213,7 +228,10 @@ function whatItAllowed(fen: string, you: Color, played: Move, reply?: TeachLine)
     const wasGuarding = attackers(before, loose.square, you).includes(played.from);
     if (by) {
       return {
-        text: `It leaves your ${name(loose.type)} on ${loose.square} ${loose.undefended ? 'unguarded' : 'short of guards'}${wasGuarding ? ` (your ${name(played.piece)} was guarding it)` : ''}, and their ${name(a.get(by)!.type)} on ${by} can take it.`,
+        text: pick('leaves', [
+          `It leaves your ${name(loose.type)} on ${loose.square} ${loose.undefended ? 'unguarded' : 'short of guards'}${wasGuarding ? ` (your ${name(played.piece)} was guarding it)` : ''}, and their ${name(a.get(by)!.type)} on ${by} can take it.`,
+          `Now your ${name(loose.type)} on ${loose.square} is ${loose.undefended ? 'unguarded' : 'short of guards'}${wasGuarding ? ` (your ${name(played.piece)} was its guard)` : ''}, and their ${name(a.get(by)!.type)} on ${by} can take it.`,
+        ]),
         arrows: [{ from: by, to: loose.square, tone: 'bad' }],
         marks: [{ square: loose.square, tone: 'bad' }],
         tag: 'leavesHanging',
@@ -228,7 +246,7 @@ function whatItAllowed(fen: string, you: Color, played: Move, reply?: TeachLine)
   const lose = mat.delta <= -1 ? describeMaterial(-mat.delta, mat.lostPieces, mat.wonPieces) : '';
   if (tactic) {
     return {
-      text: `It allows ${replyMove.san}, which ${tactic.text}.${lose ? ` You lose ${lose}.` : ''}${tacticWhy(tactic, true)}`,
+      text: `${pick('allows', ['It allows', 'It lets them play', 'It gives them'])} ${replyMove.san}, which ${tactic.text}.${lose ? ` You lose ${lose}.` : ''}${tacticWhy(tactic, true)}`,
       arrows: [...replyArrow, ...motifArrows(tactic, replyMove.to, 'bad')],
       marks: [],
       tag: `allows:${tactic.kind}`,
@@ -237,7 +255,11 @@ function whatItAllowed(fen: string, you: Color, played: Move, reply?: TeachLine)
   if (lose) {
     const { caption } = captionMove(a.fen(), reply.pv[0], you);
     return {
-      text: `Their best answer is ${replyMove.san} (${lower(caption).replace(/\.$/, '')}), and in the end it costs you ${lose}.`,
+      text: pick('costs', [
+        `They answer ${replyMove.san} (${lower(caption).replace(/\.$/, '')}), and in the end it costs you ${lose}.`,
+        `After ${replyMove.san} (${lower(caption).replace(/\.$/, '')}) you're losing ${lose}.`,
+        `${replyMove.san} is their reply (${lower(caption).replace(/\.$/, '')}), and it costs you ${lose}.`,
+      ]),
       arrows: replyArrow,
       marks: [],
       tag: 'losesMaterial',
@@ -298,13 +320,14 @@ function whatItWasDoing(fen: string, you: Color, played: Move, best: TeachLine):
 
 // ------------------------------------------------------------------ step 2: what the better move does
 
-function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number | null): Finding & { extra?: string; target?: Square } {
+function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number | null, p?: Phrases): Finding & { extra?: string; target?: Square } {
   const them = other(you);
   const before = new Chess(fen);
   const b = after(fen, best.pv.slice(0, 1))!;
   const bm = moveOn(fen, best.pv[0])!;
   const san = bm.san;
   const moveArrow: TeachArrow = { from: bm.from, to: bm.to, tone: 'good' };
+  const pick = pickerFor(p, `${fen}|${best.pv[0]}`);
   const extras = secondaryIdeas(fen, you, bm, b);
   const also = extras[0] ? `It also ${extras[0]}.` : undefined;
 
@@ -313,7 +336,12 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
   if (isMateFor(best.score, you)) {
     const n = Math.abs(best.score!.value);
     return {
-      text: `${san} starts a forced mate in ${n}. Every answer they have runs out of squares for the king.`,
+      text:
+        n <= 1
+          ? `${san} sets up mate next move, and they can't stop it.`
+          : n <= 3
+            ? `${san} starts a forced mate in ${n}. Whatever they answer, the king runs out of squares.`
+            : `${san} starts a forced mate in ${n}. It takes a while, but there's no way out for the king.`,
       arrows: [moveArrow],
       marks: [],
       tag: 'mate',
@@ -326,7 +354,9 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
     const net = value(bm.captured) - back;
     if (back === 0 || net >= 1) {
       const mat = lineMaterial(fen, best.pv, you, 10);
-      const end = mat.delta >= 1 ? ` In the end you're ${describeMaterial(mat.delta, mat.wonPieces, mat.lostPieces)} up.` : '';
+      const what = describeMaterial(mat.delta, mat.wonPieces, mat.lostPieces);
+      const end =
+        mat.delta >= 1 ? ` ${pick('capEnd', [`In the end you're ${what} up.`, `You come out ${what} up.`, `That leaves you ${what} up.`])}` : '';
       const guards = attackers(before, bm.to, them);
       const text =
         back === 0
@@ -334,6 +364,17 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
           : `${san} takes the ${name(bm.captured)} on ${bm.to}. They can take back, but you come out ahead on the trade.${end}`;
       return { text, arrows: [moveArrow], marks: [{ square: bm.to, tone: 'good' }], tag: 'capture', extra: also };
     }
+  }
+
+  // Gives up more than it takes: a sacrifice by capture.
+  if (bm.captured && value(bm.piece) > value(bm.captured) && see(b, bm.to) > 0) {
+    const end = outcomeOf(fen, best.pv.slice(0, 12), you, best.score, p);
+    return {
+      text: `${san} gives up your ${name(bm.piece)} for the ${name(bm.captured)} on ${bm.to}. ${end}`,
+      arrows: [moveArrow],
+      marks: [{ square: bm.to, tone: 'info' }],
+      tag: 'sacrifice',
+    };
   }
 
   // A tactic: fork, pin, skewer, discovered attack, mate threat.
@@ -360,7 +401,7 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
     if (epBest !== null && epBest < 0.43)
       return { text: `${san} lets ${byName} take your ${piece}, but every other move loses more.`, arrows, marks: [], tag: 'damage' };
     const taken = best.pv[1]?.slice(2, 4) === bm.to;
-    const end = lower(outcomeOf(fen, best.pv.slice(0, 12), you, best.score));
+    const end = lower(outcomeOf(fen, best.pv.slice(0, 12), you, best.score, p));
     return {
       text: taken
         ? `${san} offers your ${piece} to ${byName}. Taking it costs them more: ${end}`
@@ -372,7 +413,7 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
   }
 
   // Ganging up on something: more attackers than guards (a threat they now have to answer).
-  const pile = pileUp(before, b, you, bm.to, best.pv);
+  const pile = pileUp(before, b, you, bm.to, best.pv, pick);
   if (pile) return { ...pile, arrows: [moveArrow, ...pile.arrows], extra: also };
 
   if (bm.isKingsideCastle() || bm.isQueensideCastle())
@@ -410,7 +451,7 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
 }
 
 /** A target the move gangs up on: the most valuable thing you now threaten to win that you couldn't before. */
-function pileUp(before: Chess, b: Chess, you: Color, moved: Square, pv: string[]): (Finding & { target: Square }) | null {
+function pileUp(before: Chess, b: Chess, you: Color, moved: Square, pv: string[], pick: Picker): (Finding & { target: Square }) | null {
   const them = other(you);
   const us = flipTurn(b);
   if (!us) return null;
@@ -441,13 +482,35 @@ function pileUp(before: Chess, b: Chess, you: Color, moved: Square, pv: string[]
     // A cheaper piece hitting a dearer one: guards don't help, it has to move.
     text = `Now your ${name(kicker)} on ${cheap} attacks ${what}. A ${name(target.type)} is worth more than a ${name(kicker)}, so guarding it doesn't help: it has to move, or you win it.`;
   } else {
-    text = `Now ${what} is attacked ${times(att.length)} (${pieces(b, att, 'your')})`;
-    text += !def.length
-      ? ' and nothing guards it.'
-      : ` and guarded ${def.length < att.length ? 'only ' : ''}${times(def.length)} (${pieces(b, def, 'their')}).`;
-    if (!def.length) text += ` You're threatening to take it for free.`;
-    else if (att.length > def.length) text += ` ${cap(num(att.length))} against ${num(def.length)}: you're threatening to win it.`;
-    else text += ` The trades there come out in your favour, so you're threatening to win it.`;
+    const yours = pieces(b, att, 'your');
+    const theirs = pieces(b, def, 'their');
+    if (!def.length)
+      text = pick('loose', [
+        `Now ${what} is attacked by ${yours}, and nothing guards it. You're threatening to take it for free.`,
+        `That hits ${what} with ${yours}, and nothing of theirs guards it: it's free unless they act.`,
+        `${cap(what)} is now under attack from ${yours}, with no guard. It drops unless they do something.`,
+      ]);
+    else {
+      const count =
+        att.length > def.length
+          ? pick('count', [
+              `Now ${what} is attacked ${times(att.length)} (${yours}) and guarded only ${times(def.length)} (${theirs}).`,
+              `That's ${num(att.length)} attackers on ${what} (${yours}) against ${num(def.length)} guard${def.length === 1 ? '' : 's'} (${theirs}).`,
+            ])
+          : `Now ${what} is attacked ${times(att.length)} (${yours}) and guarded ${times(def.length)} (${theirs}).`;
+      const threat =
+        att.length > def.length
+          ? pick('threat', [
+              `${cap(num(att.length))} against ${num(def.length)}: you're threatening to win it.`,
+              `More attackers than guards, so it falls unless they do something.`,
+              `They're a guard short, so you're set to win it.`,
+            ])
+          : pick('trades', [
+              `The trades there come out in your favour, so you're threatening to win it.`,
+              `Every trade there favours you, so it's under real threat.`,
+            ]);
+      text = `${count} ${threat}`;
+    }
   }
   const takeWith = pv.find((u, i) => i % 2 === 0 && i > 0 && u.slice(2, 4) === bestSq)?.slice(0, 2) as Square | undefined;
   const seq = exchangeLine(us, bestSq, takeWith);
@@ -605,10 +668,11 @@ export function teachMoment(input: TeachInput): Lesson | null {
   const tags: string[] = [];
   const epBest = best.score ? expectedFor(best.score, you) : null;
   const epAfter = input.reply?.score ? expectedFor(input.reply.score, you) : null;
+  const say = pickerFor(input.p, `${fen}|${input.played}`);
 
   // 1. What your move did.
   if (input.played !== best.pv[0]) {
-    const found = whatItAllowed(fen, you, played, input.reply);
+    const found = whatItAllowed(fen, you, played, input.reply, say);
     const was = whatItWasDoing(fen, you, played, best);
     let text = found?.text ?? '';
     if (!found && input.reply?.pv.length) {
@@ -618,13 +682,23 @@ export function teachMoment(input: TeachInput): Lesson | null {
       // Only when their answer does something nameable ("their rook goes to b1" teaches nothing).
       if (pos && motif && !['develops', 'centre'].includes(motif.kind)) {
         const r = captionMove(pos.fen(), input.reply.pv[0], you, retake);
-        text = `Their best answer is ${r.san}: ${lower(r.caption)}`;
+        text = say('answer', [
+          `They answer ${r.san}: ${lower(r.caption)}`,
+          `Their reply is ${r.san}: ${lower(r.caption)}`,
+          `${r.san} is the reply: ${lower(r.caption)}`,
+        ]);
       }
     }
-    if (epBest !== null && epAfter !== null && standing(epBest) !== standing(epAfter))
-      text += ` It takes you from ${standing(epBest)} to ${standing(epAfter)}.`;
-    else if (!text && epAfter !== null) text = `You're still ${standing(epAfter)}, but it makes your job harder than ${bestMove.san} would.`;
+    if (!text)
+      text = say('quietSlip', [
+        `Nothing drops at once, but ${bestMove.san} was stronger.`,
+        `No piece is lost, but ${bestMove.san} kept more.`,
+        `It's not a blunder you can point at: ${bestMove.san} was simply better.`,
+      ]);
+    // How the game changed, unless a concrete loss was named and the verdict barely moved.
     text += was;
+    const shift = epBest !== null && epAfter !== null && found?.tag !== 'allowsMate' ? swing(epBest, epAfter, say, !found) : '';
+    if (shift) text += ` ${shift}`;
     if (found) tags.push(found.tag);
     steps.push({
       kind: 'mistake',
@@ -638,13 +712,27 @@ export function teachMoment(input: TeachInput): Lesson | null {
   }
 
   // 2. What the better move does.
-  const idea = whatBestDoes(fen, you, best, epBest);
+  const idea = whatBestDoes(fen, you, best, epBest, input.p);
   tags.push(idea.tag);
-  const keep = epBest === null ? '' : epBest >= 0.57 ? ` It keeps you ${standing(epBest)}.` : epBest > 0.43 ? ' It keeps the game level.' : '';
+  // What it comes to, when the line wins material and the idea didn't say so; else, for a quiet move, what it keeps.
+  // (Not when the engine calls it level: then the count is only where the line stops, mid-trade.)
+  const gain = lineMaterial(fen, best.pv, you, 10);
+  const won = gain.delta >= 1 && !['capture', 'mate', 'sacrifice', 'damage'].includes(idea.tag) && (epBest ?? 0) >= 0.57;
+  const keep = won
+    ? ` ${lineEnd({ mate: null, delta: gain.delta, what: describeMaterial(gain.delta, gain.wonPieces, gain.lostPieces), ep: epBest }, say)}`
+    : idea.tag !== 'quiet' || epBest === null
+      ? ''
+      : ` ${
+          epBest >= 0.57
+            ? say('keepEdge', ['It keeps your edge.', 'You stay on top.', 'Your advantage stays.'])
+            : epBest > 0.43
+              ? say('keepLevel', ['It keeps the game level.', 'The balance holds.'])
+              : say('keepFight', ['It keeps you in the fight.', 'It limits the damage.'])
+        }`;
   steps.push({
     kind: 'idea',
     title: `Why ${bestMove.san} is better`,
-    text: `${idea.text}${idea.extra ? ` ${idea.extra}` : idea.tag === 'mate' || idea.tag === 'capture' ? '' : keep}`,
+    text: `${idea.text}${idea.extra ? ` ${idea.extra}` : ''}${keep}`,
     from: fen,
     moves: [{ uci: best.pv[0], san: bestMove.san, caption: '', mine: true }],
     arrows: idea.arrows,
@@ -675,7 +763,7 @@ export function teachMoment(input: TeachInput): Lesson | null {
       text:
         q !== null
           ? "Here's how it goes. Watch what each move does, then it's your turn."
-          : `Here's how it goes. ${outcomeOf(fen, best.pv.slice(0, 12), you, best.score)}`,
+          : `Here's how it goes. ${outcomeOf(fen, best.pv.slice(0, 12), you, best.score, input.p)}`,
       from: b.fen(),
       moves,
       arrows: [],
@@ -696,4 +784,20 @@ export function teachMoment(input: TeachInput): Lesson | null {
     steps.push({ kind: 'rule', title: 'Remember', text: rules.join(' '), from: (end ?? start).fen(), moves: [], arrows: [], marks: [] });
   }
   return { steps, tags };
+}
+
+/**
+ * Why a good move of yours works (a brilliant or great one), worded like the
+ * lessons: what it attacks, wins or threatens, with arrows for the board.
+ */
+export function explainGood(
+  fen: string,
+  you: Color,
+  line: TeachLine,
+  p?: Phrases,
+): { text: string; arrows: TeachArrow[]; marks: { square: Square; tone: Tone }[]; tag: string } | null {
+  if (!line.pv.length || !moveOn(fen, line.pv[0])) return null;
+  const epBest = line.score ? expectedFor(line.score, you) : null;
+  const f = whatBestDoes(fen, you, line, epBest, p);
+  return { text: f.extra ? `${f.text} ${f.extra}` : f.text, arrows: f.arrows, marks: f.marks, tag: f.tag };
 }
