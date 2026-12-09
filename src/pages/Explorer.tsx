@@ -2,9 +2,10 @@
 // positions you reach with the buttons under the board (or swipe it, or the
 // arrow keys): back, forward, start and end, and forward again after going
 // back retraces the line you were on. The board and the buttons stay at the
-// top while the moves played there (yours and theirs, with how you scored
-// after each), the moves that cost you and your best and worst openings
-// scroll underneath.
+// top while the moves played there (yours and theirs, with how often you won
+// after each and your accuracy on your own), the lines you win most and least
+// with and the moves that cost you scroll underneath. Lines go by move order,
+// so the numbers add up: the games on a move's row are the games after it.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
@@ -14,8 +15,7 @@ import { Board } from '../components/Board';
 import { San } from '../components/Rich';
 import { PageHead, SectionTitle } from '../components/ui';
 import { Segmented } from '../components/Widgets';
-import { getOpeningBook } from '../lib/chess/openings';
-import { bestAndWorst, buildTree, fenKey, findLeaks, lineText, nodeAt, type ExplorerEdge, type Leak } from '../lib/explorer';
+import { bestAndWorst, buildTree, findLeaks, lineText, nodeAt, type ExplorerEdge, type Leak } from '../lib/explorer';
 import { navigate } from '../lib/router';
 import { useStatGames } from '../state/statGames';
 import { useSync } from '../state/sync';
@@ -41,7 +41,7 @@ export function ExplorerPage() {
   const keep = useSync((s) => s.keep);
   const [color, setColor] = useState<Color>('w');
   const [walk, setWalk] = useState<Walk>({ path: [], at: 0 });
-  const tree = useMemo(() => (all ? buildTree(all, color, getOpeningBook()) : null), [all, color]);
+  const tree = useMemo(() => (all ? buildTree(all, color) : null), [all, color]);
   const leaks = useMemo(() => (tree ? findLeaks(tree) : []), [tree]);
   const total = tree?.nodes.get(tree.root)?.games ?? 0;
   const table = useMemo(() => (tree ? bestAndWorst(tree, total) : { best: [], worst: [] }), [tree, total]);
@@ -56,7 +56,7 @@ export function ExplorerPage() {
     }
     return { fen: c.fen(), last, turn: c.turn() };
   }, [line]);
-  const node = tree?.nodes.get(fenKey(pos.fen));
+  const node = tree ? nodeAt(tree, line) : undefined;
   const parentEdge = useMemo(() => {
     if (!tree || !line.length) return undefined;
     return nodeAt(tree, line.slice(0, -1))?.moves.find((e) => e.san === line[line.length - 1]);
@@ -155,7 +155,6 @@ export function ExplorerPage() {
   if (!all || !tree) return <div className="page narrow">Loading…</div>;
 
   const yourTurn = pos.turn === color;
-  const here = node && line.length ? `${node.games} game${node.games === 1 ? '' : 's'} · you score ${pct(node.score)}` : `${total} games`;
 
   return (
     <div className="page narrow explorer">
@@ -181,8 +180,18 @@ export function ExplorerPage() {
 
       <div className="ex-stage">
         <div className="ex-where">
-          <b>{node?.name ?? (line.length ? 'Your games from here' : 'Start position')}</b>
-          <span className="faint">{node ? here : 'Your games never reached here'}</span>
+          {node ? (
+            <>
+              <b>
+                {node.games} game{node.games === 1 ? '' : 's'} · you win {pct(node.win)}
+              </b>
+              <span className="faint">
+                {node.w}W {node.d}D {node.l}L
+              </span>
+            </>
+          ) : (
+            <b>Your games never went this way</b>
+          )}
         </div>
         <div className="ex-board" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <Board
@@ -245,11 +254,11 @@ export function ExplorerPage() {
           <div className="ex-table">
             {[...table.best.map((n) => ({ n, good: true })), ...table.worst.map((n) => ({ n, good: false }))].map(({ n, good }) => (
               <button key={n.key} className={`ex-open ${good ? 'good' : 'bad'}`} onClick={() => show(n.line)}>
-                <span className="ex-open-name">{n.name}</span>
+                <span className="ex-open-name">{lineText(n.line)}</span>
                 <span className="faint ex-count">
                   {n.games} games · {n.w}W {n.d}D {n.l}L
                 </span>
-                <span className="ex-score">{pct(n.score)}</span>
+                <span className="ex-score">{pct(n.win)}</span>
               </button>
             ))}
           </div>
@@ -307,13 +316,13 @@ function MoveRow({ e, best, next, onClick }: { e: ExplorerEdge; best: boolean; n
     <button className={`ex-move ${next ? 'next' : ''}`} onClick={onClick}>
       <span className="ex-san">
         <San san={e.san} chip />
-        {e.book && <span className="ex-tag">book</span>}
         {best && <span className="ex-tag best">Stockfish</span>}
       </span>
       <span className="ex-count faint">
         {e.games} game{e.games === 1 ? '' : 's'}
+        {e.mine && e.acc !== null ? ` · ${Math.round(e.acc)}% accuracy` : ''}
       </span>
-      <span className="ex-score">{pct(e.score)}</span>
+      <span className="ex-score">{pct(e.win)}</span>
       <span className="ex-bar">
         <WdlBar wdl={{ w: e.w, d: e.d, l: e.l, games: e.games, score: e.score }} />
       </span>

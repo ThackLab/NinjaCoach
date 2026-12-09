@@ -4,7 +4,8 @@
 // your opponents', accuracy by phase and by piece, time use, openings,
 // castling and tactics. Results come from the games themselves; everything
 // about move quality needs the Stockfish review.
-import type { Color } from 'chess.js';
+import { Chess, type Color } from 'chess.js';
+import { START_FEN, playUci } from './chess/utils';
 import type { GameRecord } from './storage/db';
 import type { Classification, GameReview, Phase, PlayerSummary } from './review/types';
 
@@ -180,6 +181,15 @@ function castled(g: GameRecord, color: Color): { ply: number; side: 'k' | 'q' } 
     if (s.startsWith('O-O')) return { ply: i, side: 'k' };
   }
   return null;
+}
+
+/** "1.e4 e5": a game's first two moves, from the normal start (undefined otherwise). */
+function firstMoves(g: GameRecord): string | undefined {
+  if (g.startFen !== START_FEN || g.moves.length < 2) return undefined;
+  const c = new Chess();
+  const a = playUci(c, g.moves[0]);
+  const b = a && playUci(c, g.moves[1]);
+  return a && b ? `1.${a.san} ${b.san}` : undefined;
 }
 
 export function computeStats(all: StatGame[]): Stats {
@@ -446,9 +456,10 @@ export function computeStats(all: StatGame[]): Stats {
   }
 
   // ---------------------------------------------------------------- openings
+  // By the first two moves ("1.e4 e5"), the same games as those moves' row in the opening explorer.
   const openMap = new Map<string, StatGame[]>();
   for (const x of list) {
-    const name = (x.game.opening ?? x.review?.opening?.name)?.split(':')[0].trim();
+    const name = firstMoves(x.game);
     if (!name) continue;
     const k = `${x.color}|${name}`;
     openMap.set(k, [...(openMap.get(k) ?? []), x]);
@@ -459,7 +470,7 @@ export function computeStats(all: StatGame[]): Stats {
       const accs = xs.filter((x) => x.review).map((x) => sideOf(x.review!, x.color).accuracy);
       return { color, name, wdl: wdl(xs), accuracy: avg(accs) };
     })
-    .sort((a, b) => b.wdl.games - a.wdl.games || b.wdl.score - a.wdl.score);
+    .sort((a, b) => b.wdl.games - a.wdl.games || b.wdl.w - a.wdl.w);
 
   // ---------------------------------------------------------------- length, castling, style
   const lens = list.map((x) => fullMoves(x.game));

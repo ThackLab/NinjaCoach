@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { START_FEN } from './chess/utils';
 import type { GameRecord } from './storage/db';
 import type { GameReview } from './review/types';
-import { bestAndWorst, buildTree, fenKey, findLeaks, lineText, nodeAt, numbered } from './explorer';
+import { bestAndWorst, buildTree, findLeaks, lineText, nodeAt, numbered } from './explorer';
 import type { StatGame } from './stats';
 
 let n = 0;
@@ -48,26 +48,43 @@ describe('opening explorer', () => {
       ['d4', 3, true],
       ['e4', 1, true],
     ]);
-    const afterBf4 = tree.nodes.get(
-      fenKey(
-        new Chess().move('d4') &&
-          (() => {
-            const c = new Chess();
-            london.forEach((s) => c.move(s));
-            return c.fen();
-          })(),
-      ),
-    )!;
+    const afterBf4 = nodeAt(tree, london)!;
     expect(afterBf4.line).toEqual(london);
     const c5 = afterBf4.moves.find((m) => m.san === 'c5')!;
-    expect(c5).toMatchObject({ mine: false, games: 2, w: 0, l: 2, score: 0 });
+    expect(c5).toMatchObject({ mine: false, games: 2, w: 0, l: 2, score: 0, win: 0 });
+  });
+
+  it('adds up: the games after a move are the games on its row, and split into the rows under it', () => {
+    const t = buildTree(
+      [
+        ...list,
+        // The same position by another move order stays its own line.
+        game(['c4', 'Nf6', 'd4'], '1-0'),
+        game(['d4', 'Nf6', 'c4'], '0-1'),
+        // A repetition counts once on each move.
+        game(['Nf3', 'Nf6', 'Ng1', 'Ng8', 'Nf3', 'Nf6'], '1/2-1/2'),
+      ],
+      'w',
+    );
+    for (const n of t.nodes.values()) {
+      const below = n.moves.reduce((a, e) => a + e.games, 0);
+      expect(below).toBeLessThanOrEqual(n.games);
+      for (const e of n.moves) {
+        const to = t.nodes.get(e.to)!;
+        expect([to.games, to.w, to.d, to.l]).toEqual([e.games, e.w, e.d, e.l]);
+        expect(e.win).toBeCloseTo(e.w / e.games);
+      }
+    }
+    expect(nodeAt(t, ['d4', 'Nf6', 'c4'])!.games).toBe(1);
+    expect(nodeAt(t, ['c4', 'Nf6', 'd4'])!.games).toBe(1);
+    expect(t.nodes.get(t.root)!.moves.find((e) => e.san === 'Nf3')!.games).toBe(1);
   });
 
   it('finds the moves that cost you', () => {
     const leaks = findLeaks(tree);
     const c5 = leaks.find((l) => l.edge.san === 'c5')!;
     expect(c5.kind).toBe('theirs');
-    expect(c5.why).toContain('You score 0% when they play it');
+    expect(c5.why).toContain('You win 0% when they play it');
     expect(lineText([...c5.node.line, c5.edge.san])).toBe('1.d4 d5 2.Bf4 c5');
   });
 
@@ -93,7 +110,11 @@ describe('what counts as an opening leak', () => {
   // A review of a three-move game: the third move (yours, as White) classed as given, Stockfish's line before it.
   const rev = (classification: string, epLoss: number, pv: string[], san: string[]) =>
     ({
-      moves: [0, 1, 2].map((i) => ({ classification: i === 2 ? classification : 'best', epLoss: i === 2 ? epLoss : 0 })),
+      moves: [0, 1, 2].map((i) => ({
+        classification: i === 2 ? classification : 'best',
+        epLoss: i === 2 ? epLoss : 0,
+        accuracy: i === 2 ? 100 - epLoss * 400 : 100,
+      })),
       positions: [0, 1, 2].map((i) => ({ fen: '', depth: 16, lines: i === 2 ? [{ score: { type: 'cp', value: 90 }, pv, san, depth: 16 }] : [] })),
     }) as unknown as GameReview;
 
@@ -102,7 +123,9 @@ describe('what counts as an opening leak', () => {
     const t = buildTree([englund('1-0'), englund('1-0'), englund('1-0'), englund('1-0'), englund('0-1')], 'w');
     const leak = findLeaks(t).find((l) => l.edge.san === 'c3')!;
     expect(leak.kind).toBe('works');
-    expect(leak.why).toContain('It works for you so far: you score 80% with it (4W 0D 1L)');
+    expect(leak.why).toContain('It works for you so far: you win 80% with it (4W 0D 1L)');
+    expect(leak.why).toContain('your accuracy on it averages 52%');
+    expect(leak.edge.acc).toBeCloseTo(52);
     expect(leak.why).toContain('2.dxe5, which wins a pawn');
   });
 
@@ -118,21 +141,16 @@ describe('what counts as an opening leak', () => {
   });
 });
 
-describe('stepping and the best and worst openings', () => {
-  // Names by the first move: 1.e4 is "King's Pawn", 1.d4 "Queen's Pawn".
-  const named = {
-    has: () => false,
-    classify: (fens: string[]) => (fens.length < 2 ? null : { name: fens[1].split('/')[4] === '4P3' ? "King's Pawn" : "Queen's Pawn" }),
-  };
+describe('stepping and the lines you win most and least with', () => {
   const list = [
-    game(['e4', 'e5'], '1-0'),
-    game(['e4', 'c5'], '1-0'),
-    game(['e4', 'e6'], '1/2-1/2'),
+    game(['e4', 'e5', 'Nf3', 'Nc6'], '1-0'),
+    game(['e4', 'e5', 'Nf3', 'Nc6'], '1-0'),
+    game(['e4', 'e5', 'Nf3', 'Nc6'], '1/2-1/2'),
     game(['d4', 'd5'], '0-1'),
-    game(['d4', 'Nf6'], '0-1'),
-    game(['d4', 'e6'], '1-0'),
+    game(['d4', 'd5'], '0-1'),
+    game(['d4', 'd5'], '1-0'),
   ];
-  const tree = buildTree(list, 'w', named as never);
+  const tree = buildTree(list, 'w');
 
   it('finds the node for a line, and nothing for a line never played', () => {
     expect(nodeAt(tree, ['e4'])?.games).toBe(3);
@@ -140,14 +158,14 @@ describe('stepping and the best and worst openings', () => {
     expect(nodeAt(tree, ['e4', 'Ke7?'])).toBeUndefined();
   });
 
-  it('puts the openings you score best in first and the worst last', () => {
+  it('puts the lines you win most with first and the worst last, by their moves, once each', () => {
     const { best, worst } = bestAndWorst(tree, 6);
-    expect(best.map((n) => n.name)).toEqual(["King's Pawn"]);
-    expect(best[0].score).toBeCloseTo(2.5 / 3);
-    expect(worst.map((n) => n.name)).toEqual(["Queen's Pawn"]);
+    expect(best.map((n) => lineText(n.line))).toEqual(['1.e4 e5']);
+    expect(best[0].win).toBeCloseTo(2 / 3);
+    expect(worst.map((n) => lineText(n.line))).toEqual(['1.d4 d5']);
   });
 
-  it('leaves out openings with too few games', () => {
+  it('leaves out lines with too few games', () => {
     const { best, worst } = bestAndWorst(tree, 100);
     expect(best).toEqual([]);
     expect(worst).toEqual([]);

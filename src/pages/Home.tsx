@@ -364,7 +364,7 @@ export function HomePage() {
             <MapIcon size={20} />
           </span>
           <b>Openings</b>
-          <span className="faint">Where they go wrong</span>
+          <span className="faint">Win rate by move</span>
         </button>
       </div>
 

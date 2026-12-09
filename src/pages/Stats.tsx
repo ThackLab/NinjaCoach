@@ -14,6 +14,8 @@ import { GamePickers, typeWord } from '../components/Pickers';
 import { useSync } from '../state/sync';
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
+/** The win rate: games won out of games played, the same on every screen. */
+const winPct = (x: WDL) => pct(x.games ? x.w / x.games : 0);
 const one = (x: number | null | undefined) => (x === null || x === undefined ? '–' : x.toFixed(1));
 const signed = (x: number) => (x > 0 ? `+${x}` : `${x}`);
 const ENDING: Record<string, string> = {
@@ -73,7 +75,7 @@ function Buckets({ rows, accuracy }: { rows: Bucket[]; accuracy?: boolean }) {
             </span>
           </span>
           <WdlBar wdl={b.wdl} />
-          <span className="st-score">{pct(b.wdl.score)}</span>
+          <span className="st-score">{winPct(b.wdl)}</span>
         </div>
       ))}
     </div>
@@ -210,13 +212,13 @@ export function StatsPage() {
           <section className="card-box st-hero">
             <div className="st-hero-top">
               <div>
-                <span className="k">Score</span>
-                <span className="num-display st-big">{pct(s.overall.score)}</span>
+                <span className="k">Win rate</span>
+                <span className="num-display st-big">{winPct(s.overall)}</span>
               </div>
               <WdlBar wdl={s.overall} />
             </div>
             <div className="st-tiles">
-              <Tile k="Win rate" v={pct(s.overall.w / (s.overall.games || 1))} />
+              <Tile k="Games" v={s.overall.games} sub={`${s.overall.w} won · ${s.overall.l} lost`} />
               <Tile k="Accuracy" v={one(s.accuracy?.avg)} sub={s.accuracy ? `them ${s.accuracy.opponents.toFixed(1)}` : 'once reviewed'} />
               <Tile k="Game rating" v={s.accuracy?.gameRating ?? '–'} sub="how you played" />
               <Tile k="Opponents" v={s.opponents.avgRating ?? '–'} sub="average rating" />
@@ -499,7 +501,7 @@ export function StatsPage() {
           {/* ------------------------------------------------ openings */}
           {s.openings.length > 0 && (
             <>
-              <SectionTitle action={{ label: 'Opening explorer', href: '#/openings' }}>Openings</SectionTitle>
+              <SectionTitle action={{ label: 'Opening explorer', href: '#/openings' }}>Your first moves</SectionTitle>
               {(['w', 'b'] as const).map((c) => {
                 const rows = s.openings.filter((o) => o.color === c);
                 if (!rows.length) return null;
@@ -517,7 +519,7 @@ export function StatsPage() {
                           </span>
                         </span>
                         <WdlBar wdl={o.wdl} />
-                        <span className="st-score">{pct(o.wdl.score)}</span>
+                        <span className="st-score">{winPct(o.wdl)}</span>
                       </div>
                     ))}
                   </div>
