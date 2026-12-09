@@ -8,6 +8,7 @@
 // you.
 import { Chess, type Color } from 'chess.js';
 import { START_FEN, playUci } from './chess/utils';
+import { moveWords } from './chess/words';
 import { describeMaterial, lineMaterial } from './chess/tactics';
 import type { StatGame } from './stats';
 import { outcomeOf } from './stats';
@@ -188,10 +189,13 @@ export const numbered = (ply: number, san: string) => `${Math.floor(ply / 2) + 1
 const tally = (e: { w: number; d: number; l: number }) => `${e.w}W ${e.d}D ${e.l}L`;
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
-/** "2.dxe5 wins a pawn" or just "2.dxe5", from Stockfish's line. */
+/** Words for mid-sentence: "knight to f3". */
+const lower = (text: string) => text.replace(/^\w/, (c) => c.toLowerCase());
+
+/** "Pawn takes e5, which wins a pawn" or just "Pawn takes e5", from Stockfish's line. */
 function betterMove(n: ExplorerNode, color: Color): string | undefined {
   if (!n.best) return undefined;
-  const label = numbered(n.ply, n.best.san);
+  const label = moveWords(n.best.san);
   if (!n.best.pv?.length) return label;
   const m = lineMaterial(n.fen, n.best.pv, color, 8);
   return m.delta >= 1 ? `${label}, which wins ${describeMaterial(m.delta, m.wonPieces, m.lostPieces)}` : label;
@@ -238,7 +242,7 @@ export function findLeaks(tree: ExplorerTree, minGames = 2): Leak[] {
           node: n,
           edge: e,
           kind: 'theirs',
-          why: `You win ${pct(e.win)} when they play it (${tally(e)})${reply ? `. You usually answer ${reply.san}` : ''}${better ? `; Stockfish plays ${better}` : ''}.`,
+          why: `You win ${pct(e.win)} when they play it (${tally(e)})${reply ? `. You usually answer with ${lower(moveWords(reply.san))}` : ''}${better ? `; Stockfish plays ${lower(better)}` : ''}.`,
           instead,
           weight: e.games * (1 - e.score),
         });

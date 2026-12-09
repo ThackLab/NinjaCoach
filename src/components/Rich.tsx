@@ -57,6 +57,15 @@ export function San({ san, chip = false }: { san: string; chip?: boolean }) {
   );
 }
 
+/** A piece in its side's colour, on a light tile so black pieces show on dark screens too. */
+export function PieceTile({ piece, color }: { piece: string; color: 'w' | 'b' }) {
+  return (
+    <span className="pc-tile" aria-hidden>
+      <i className={`fig fig-${color}${piece}`} />
+    </span>
+  );
+}
+
 /** A sentence of coach text. */
 export function Rich({ text, chips = true }: { text: string; chips?: boolean }) {
   return (

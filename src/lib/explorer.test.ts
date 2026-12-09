@@ -126,7 +126,7 @@ describe('what counts as an opening leak', () => {
     expect(leak.why).toContain('It works for you so far: you win 80% with it (4W 0D 1L)');
     expect(leak.why).toContain('your accuracy on it averages 52%');
     expect(leak.edge.acc).toBeCloseTo(52);
-    expect(leak.why).toContain('2.dxe5, which wins a pawn');
+    expect(leak.why).toContain('Better: Pawn takes e5, which wins a pawn.');
   });
 
   it("doesn't blame a sound move for games lost later, even when Stockfish preferred another", () => {

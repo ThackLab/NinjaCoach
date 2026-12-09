@@ -6,16 +6,19 @@
 // after each and your accuracy on your own), the lines you win most and least
 // with and the moves that cost you scroll underneath. Lines go by move order,
 // so the numbers add up: the games on a move's row are the games after it.
+// Who moves what is never left to notation: the bar over the board says whose
+// move it is, and every move shows its piece in that side's colour, in words.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { Board } from '../components/Board';
-import { San } from '../components/Rich';
+import { PieceTile } from '../components/Rich';
 import { PageHead, SectionTitle } from '../components/ui';
 import { Segmented } from '../components/Widgets';
-import { bestAndWorst, buildTree, findLeaks, lineText, nodeAt, type ExplorerEdge, type Leak } from '../lib/explorer';
+import { movedPiece, moveWords, withoutPiece } from '../lib/chess/words';
+import { bestAndWorst, buildTree, findLeaks, nodeAt, type ExplorerEdge, type Leak } from '../lib/explorer';
 import { navigate } from '../lib/router';
 import { useStatGames } from '../state/statGames';
 import { useSync } from '../state/sync';
@@ -155,6 +158,7 @@ export function ExplorerPage() {
   if (!all || !tree) return <div className="page narrow">Loading…</div>;
 
   const yourTurn = pos.turn === color;
+  const side = pos.turn === 'w' ? 'White' : 'Black';
 
   return (
     <div className="page narrow explorer">
@@ -180,18 +184,11 @@ export function ExplorerPage() {
 
       <div className="ex-stage">
         <div className="ex-where">
-          {node ? (
-            <>
-              <b>
-                {node.games} game{node.games === 1 ? '' : 's'} · you win {pct(node.win)}
-              </b>
-              <span className="faint">
-                {node.w}W {node.d}D {node.l}L
-              </span>
-            </>
-          ) : (
-            <b>Your games never went this way</b>
-          )}
+          <span className={`ex-turn ${yourTurn ? 'you' : 'them'}`}>
+            <PieceTile piece="K" color={pos.turn} />
+            {yourTurn ? 'Your move' : 'Their move'}
+          </span>
+          <b>{node ? `${node.games} game${node.games === 1 ? '' : 's'} · you win ${pct(node.win)}` : 'No games went this way'}</b>
         </div>
         <div className="ex-board" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
           <Board
@@ -210,15 +207,11 @@ export function ExplorerPage() {
             <ChevronLeft size={22} />
           </button>
           <div className="ex-strip" ref={strip}>
-            {walk.path.length === 0 && <span className="faint ex-strip-empty">Tap a move or ▶</span>}
-            {walk.path.map((san, i) => (
-              <button
-                key={`${i}${san}`}
-                className={`ex-tok ${i === walk.at - 1 ? 'on' : ''} ${i >= walk.at ? 'ahead' : ''}`}
-                onClick={() => setWalk((w) => ({ ...w, at: i + 1 }))}
-              >
+            {walk.at === 0 && <span className="faint ex-strip-empty">Tap a move below, or ▶</span>}
+            {line.map((san, i) => (
+              <button key={`${i}${san}`} className={`ex-tok ${i === walk.at - 1 ? 'on' : ''}`} onClick={() => setWalk((w) => ({ ...w, at: i + 1 }))}>
                 {i % 2 === 0 && <span className="ex-num">{i / 2 + 1}.</span>}
-                <San san={san} />
+                <Tok san={san} color={i % 2 === 0 ? 'w' : 'b'} />
               </button>
             ))}
           </div>
@@ -233,15 +226,17 @@ export function ExplorerPage() {
 
       {node?.best && (
         <p className="faint ex-best">
-          {yourTurn ? 'Stockfish would play' : 'Their best move, says Stockfish'}: <San san={node.best.san} chip /> (green arrow)
+          {yourTurn ? 'Stockfish’s pick for you' : 'Stockfish’s pick for them'}: <Words san={node.best.san} color={pos.turn} /> (green arrow)
         </p>
       )}
 
       {node && node.moves.length > 0 ? (
         <div className="ex-moves">
-          <div className="ex-head faint">{yourTurn ? 'Your moves here' : 'What they play here'}</div>
+          <div className="ex-head faint">
+            {yourTurn ? 'Your' : 'Their'} moves here, as {side}
+          </div>
           {node.moves.map((e) => (
-            <MoveRow key={e.uci} e={e} best={node.best?.uci === e.uci} next={walk.path[walk.at] === e.san} onClick={() => go(e.san)} />
+            <MoveRow key={e.uci} e={e} color={pos.turn} best={node.best?.uci === e.uci} next={nextMove === e.san} onClick={() => go(e.san)} />
           ))}
         </div>
       ) : (
@@ -254,7 +249,9 @@ export function ExplorerPage() {
           <div className="ex-table">
             {[...table.best.map((n) => ({ n, good: true })), ...table.worst.map((n) => ({ n, good: false }))].map(({ n, good }) => (
               <button key={n.key} className={`ex-open ${good ? 'good' : 'bad'}`} onClick={() => show(n.line)}>
-                <span className="ex-open-name">{lineText(n.line)}</span>
+                <span className="ex-open-name">
+                  <Line moves={n.line} />
+                </span>
                 <span className="faint ex-count">
                   {n.games} games · {n.w}W {n.d}D {n.l}L
                 </span>
@@ -276,7 +273,9 @@ export function ExplorerPage() {
                 onClick={() => show([...l.node.line, l.edge.san], l.node.line.length)}
               >
                 <span className="ex-leak-kind">{LEAK_LABEL[l.kind]}</span>
-                <span className="ex-leak-line">{lineText([...l.node.line, l.edge.san])}</span>
+                <span className="ex-leak-line">
+                  <Line moves={[...l.node.line, l.edge.san]} />
+                </span>
                 <span className="ex-leak-why">{l.why}</span>
               </button>
             ))}
@@ -311,18 +310,55 @@ export function ExplorerPage() {
   );
 }
 
-function MoveRow({ e, best, next, onClick }: { e: ExplorerEdge; best: boolean; next: boolean; onClick: () => void }) {
+/** A move in the strip: its piece in its side's colour, then the square. */
+function Tok({ san, color }: { san: string; color: 'w' | 'b' }) {
+  return (
+    <span className="ex-mv" aria-label={moveWords(san)}>
+      <PieceTile piece={movedPiece(san)} color={color} />
+      {withoutPiece(san)}
+    </span>
+  );
+}
+
+/** A move in words, with its piece in its side's colour: "Knight to c6". */
+function Words({ san, color }: { san: string; color: 'w' | 'b' }) {
+  return (
+    <span className="ex-mv">
+      <PieceTile piece={movedPiece(san)} color={color} />
+      {moveWords(san)}
+    </span>
+  );
+}
+
+/** A line from the start, each move with its piece: "1.♙d4 ♟d5 2.♗f4". */
+function Line({ moves }: { moves: string[] }) {
+  return (
+    <span className="ex-line">
+      {moves.map((san, i) => (
+        <span key={i} className="ex-line-mv">
+          {i % 2 === 0 && <span className="ex-num">{i / 2 + 1}.</span>}
+          <Tok san={san} color={i % 2 === 0 ? 'w' : 'b'} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function MoveRow({ e, color, best, next, onClick }: { e: ExplorerEdge; color: 'w' | 'b'; best: boolean; next: boolean; onClick: () => void }) {
   return (
     <button className={`ex-move ${next ? 'next' : ''}`} onClick={onClick}>
       <span className="ex-san">
-        <San san={e.san} chip />
+        <b>
+          <Words san={e.san} color={color} />
+        </b>
         {best && <span className="ex-tag best">Stockfish</span>}
+        {next && <span className="ex-tag">▶ next</span>}
       </span>
+      <span className="ex-score">{pct(e.win)}</span>
       <span className="ex-count faint">
         {e.games} game{e.games === 1 ? '' : 's'}
         {e.mine && e.acc !== null ? ` · ${Math.round(e.acc)}% accuracy` : ''}
       </span>
-      <span className="ex-score">{pct(e.win)}</span>
       <span className="ex-bar">
         <WdlBar wdl={{ w: e.w, d: e.d, l: e.l, games: e.games, score: e.score }} />
       </span>
