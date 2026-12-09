@@ -194,7 +194,10 @@ export const Board = memo(
     })();
 
     return (
-      <div className={`board-wrap theme-${resolveBoard(settings)} ${props.className ?? ''}`} data-pieces={resolvePieces(settings)}>
+      <div
+        className={`board-wrap theme-${resolveBoard(settings)} ${props.viewOnly ? 'view-only' : ''} ${props.className ?? ''}`}
+        data-pieces={resolvePieces(settings)}
+      >
         <div ref={el} className="cg-host" />
         {names && <SquareNames orientation={props.orientation} />}
         {props.backToLive && (

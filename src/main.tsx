@@ -18,6 +18,7 @@ useSettings.subscribe((s, prev) => {
     s.boardTheme !== prev.boardTheme ||
     s.pieceSet !== prev.pieceSet ||
     s.textSize !== prev.textSize ||
+    s.boardSize !== prev.boardSize ||
     s.colorblind !== prev.colorblind ||
     s.squareNames !== prev.squareNames ||
     s.reduceMotion !== prev.reduceMotion

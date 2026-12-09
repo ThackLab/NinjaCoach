@@ -16,7 +16,9 @@ import type { GameRecord } from '../lib/storage/db';
 import { CLASS_META, type Classification } from '../lib/review/types';
 import { useReviewer } from '../state/reviewer';
 import { useRecentReviews, useSummaries } from '../state/summaries';
-import { reviewBacklog, reviewable, useBacklog, useLibrary, useSync } from '../state/sync';
+import { TYPE_LABEL, reviewBacklog, reviewable, useBacklog, useLibrary, useSync } from '../state/sync';
+import { timeClassOf } from '../lib/stats';
+import { Modal } from '../components/Widgets';
 import { GamePickers } from '../components/Pickers';
 import { usePracticeDue } from '../state/practice';
 import { useSettings } from '../state/settings';
@@ -34,6 +36,45 @@ const MOMENT_KIND: Partial<Record<Classification, string>> = {
 };
 const opp = (g: GameRecord) => (g.userColor === 'w' ? g.black : g.white);
 const outcome = (g: GameRecord) => (g.result === '1/2-1/2' ? 'd' : (g.result === '1-0') === (g.userColor === 'w') ? 'w' : 'l');
+
+/** The games the numbers on the coach screen come from, newest first, to check against chess.com. */
+function CountedGames({ games, onClose }: { games: GameRecord[]; onClose: () => void }) {
+  const { keep, gameType } = useSync();
+  const r = { w: 0, d: 0, l: 0 };
+  for (const g of games) r[outcome(g)]++;
+  const kind = gameType === 'all' ? '' : `${TYPE_LABEL[gameType].toLowerCase()} `;
+  return (
+    <Modal onClose={onClose}>
+      <h2 style={{ margin: '0 0 4px' }}>{keep ? `Your last ${games.length} ${kind}games` : `All your ${kind}games`}</h2>
+      <p className="muted" style={{ margin: '0 0 10px', fontSize: '0.86rem' }}>
+        {r.w} won, {r.d} drawn, {r.l} lost, newest first, with chess.com's results.
+        {gameType !== 'all' && ` Only ${kind}games: chess.com's history mixes every kind unless you filter it.`}
+      </p>
+      <div className="nc-counted">
+        {games.map((g) => {
+          const o = outcome(g);
+          const them = opp(g);
+          return (
+            <button key={g.id} className="nc-counted-row" onClick={() => g.reviewedAt && navigate(`/review/${g.id}`)}>
+              <span className={`result-chip ${o === 'w' ? 'win' : o === 'l' ? 'loss' : 'draw'}`}>{o === 'w' ? 'W' : o === 'l' ? 'L' : '½'}</span>
+              <span className="nc-counted-who">
+                vs {them.name}
+                {them.elo ? ` (${them.elo})` : ''}
+              </span>
+              <span className="faint">
+                {gameType === 'all' ? `${TYPE_LABEL[timeClassOf(g) as keyof typeof TYPE_LABEL] ?? ''} · ` : ''}
+                {new Date(g.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <button className="btn" style={{ marginTop: 10, width: '100%' }} onClick={onClose}>
+        Close
+      </button>
+    </Modal>
+  );
+}
 
 /** Your newest games as one row of small squares: reviewed (with the result), being reviewed, or waiting. */
 function GameTally({ games }: { games: GameRecord[] }) {
@@ -134,6 +175,7 @@ export function HomePage() {
   const due = usePracticeDue();
   const locked = useSettings((st) => st.lockedReviews) && canWorkLocked;
   const [exempt, setExempt] = useState(isBatteryExempt);
+  const [counted, setCounted] = useState(false);
   const senseiGame = useSensei((st) => st.game);
   const mates = useMateDrill();
 
@@ -247,17 +289,23 @@ export function HomePage() {
             Stats <ChevronRight size={14} />
           </a>
         </div>
+        {counted && games && <CountedGames games={games} onClose={() => setCounted(false)} />}
         <div className="nc-tiles">
           <div>
             <span className="k">Accuracy</span>
             <b>{sums.acc !== null ? sums.acc.toFixed(1) : '–'}</b>
           </div>
-          <div>
-            <span className="k">Results</span>
+          <button
+            className="nc-res"
+            onClick={() => setCounted(true)}
+            aria-label={`Results: ${sums.r.w} won, ${sums.r.d} drawn, ${sums.r.l} lost. Show the games`}
+          >
+            <span className="k">Results ›</span>
             <b>
-              {sums.r.w}W {sums.r.d}D {sums.r.l}L
+              <span className="w">{sums.r.w}W</span>
+              {sums.r.d > 0 && <> {sums.r.d}D</>} <span className="l">{sums.r.l}L</span>
             </b>
-          </div>
+          </button>
           <div>
             <span className="k">Rating</span>
             <b>

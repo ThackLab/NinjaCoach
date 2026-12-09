@@ -216,3 +216,32 @@ export function findLeaks(tree: ExplorerTree, minGames = 2): Leak[] {
 export function lineText(line: string[]): string {
   return line.map((s, i) => (i % 2 === 0 ? `${i / 2 + 1}.${s}` : s)).join(' ');
 }
+
+/** The node for a line of moves, or undefined when your games never got there. */
+export function nodeAt(tree: ExplorerTree, line: string[]): ExplorerNode | undefined {
+  const c = new Chess();
+  try {
+    for (const san of line) c.move(san);
+  } catch {
+    return undefined;
+  }
+  return tree.nodes.get(fenKey(c.fen()));
+}
+
+/** Your named openings with enough games to mean something, best and worst by score. */
+export function bestAndWorst(tree: ExplorerTree, total: number) {
+  const min = Math.max(3, Math.round(total * 0.08));
+  const byName = new Map<string, ExplorerNode>();
+  for (const n of tree.nodes.values()) {
+    if (!n.name || n.games < min || !n.line.length) continue;
+    const had = byName.get(n.name);
+    if (!had || n.games > had.games || (n.games === had.games && n.line.length < had.line.length)) byName.set(n.name, n);
+  }
+  const list = [...byName.values()].sort((a, b) => b.score - a.score || b.games - a.games);
+  const best = list.filter((n) => n.score >= 0.5).slice(0, 3);
+  const worst = list
+    .filter((n) => n.score < 0.5 && !best.includes(n))
+    .reverse()
+    .slice(0, 3);
+  return { best, worst };
+}

@@ -452,6 +452,8 @@ export interface AppearanceSettings {
   boardTheme: BoardId | 'auto';
   pieceSet: PieceSetId | 'auto';
   textSize: 'm' | 'l' | 'xl';
+  /** Percent of the largest board the screen allows. */
+  boardSize?: number;
   colorblind: boolean;
   squareNames: boolean;
   reduceMotion: boolean;
@@ -478,6 +480,7 @@ export function applyAppearance(s: AppearanceSettings) {
   else delete root.dataset.glass;
   root.dataset.pieces = resolvePieces(s);
   root.dataset.text = s.textSize;
+  root.style.setProperty('--board-scale', String(Math.min(100, Math.max(40, s.boardSize ?? 100)) / 100));
   root.toggleAttribute('data-colorblind', s.colorblind || t.id === 'clear');
   root.toggleAttribute('data-reduce-motion', s.reduceMotion);
   root.style.colorScheme = t.light ? 'light' : 'dark';

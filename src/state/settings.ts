@@ -6,6 +6,7 @@ import { currentThemeId, type BackgroundChoice, type BoardId, type PieceSetId, t
 /** A board colour, or 'auto' for the one that comes with the theme. */
 export type BoardTheme = BoardId | 'auto';
 export type ReviewDepth = 12 | 16 | 20;
+export type BoardSize = 50 | 60 | 75 | 85 | 100;
 
 export interface Settings {
   playerName: string;
@@ -19,6 +20,8 @@ export interface Settings {
   /** The picture behind the app, apart from the board ('auto': the theme's own). */
   background: BackgroundChoice;
   textSize: 'm' | 'l' | 'xl';
+  /** How big the board is, as a percentage of the most the screen allows. */
+  boardSize: BoardSize;
   /** Blue and orange instead of green and red for right and wrong. */
   colorblind: boolean;
   /** Write each square's name on the board. */
@@ -71,6 +74,7 @@ export const useSettings = create<Settings>()(
       pieceSet: 'auto',
       background: 'auto',
       textSize: 'm',
+      boardSize: 75,
       colorblind: false,
       squareNames: false,
       reduceMotion: false,

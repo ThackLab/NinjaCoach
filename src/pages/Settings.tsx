@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Toggle, toast } from '../components/Widgets';
+import { Segmented, Toggle, toast } from '../components/Widgets';
 import { importAll, wipeAll, type Backup } from '../lib/storage/db';
 import { backupNow } from '../lib/backup';
 import { useSettings } from '../state/settings';
@@ -154,6 +154,13 @@ export function SettingsPage() {
 
         <section className="card">
           <h2>Board and sound</h2>
+          <Row title="Board size" desc="Smaller leaves more room for the notes and moves, on every screen.">
+            <Segmented
+              value={s.boardSize}
+              options={([50, 60, 75, 85, 100] as const).map((v) => ({ value: v, label: `${v}%` }))}
+              onChange={(boardSize) => s.set({ boardSize })}
+            />
+          </Row>
           <Row title="Coordinates">
             <Toggle checked={s.coordinates} onChange={(coordinates) => s.set({ coordinates })} />
           </Row>

@@ -24,10 +24,21 @@ const typeOf = (g: GameRecord) => timeClassOf(g) as GameType;
 export const reviewable = (g: GameRecord) => g.moves.length >= 4;
 
 /** Your chess.com games of the chosen kind, newest first, as many as the window (Sensei's games kept apart). */
-export function windowGames(all: GameRecord[], keep: GameWindow, type: GameType): GameRecord[] {
+export function windowGames(all: GameRecord[], keep: GameWindow, type: GameType, user = useSync.getState().username): GameRecord[] {
+  const u = user.trim().toLowerCase();
+  const seen = new Set<string>();
   const mine = all
     .filter((g) => g.userColor && g.source !== 'bot' && (type === 'all' || typeOf(g) === type))
-    .sort((a, b) => b.createdAt - a.createdAt);
+    // Only the current account's chess.com games (not ones kept from a username used before).
+    .filter((g) => !u || !g.id.startsWith('imp-chesscom-') || (g.userColor === 'w' ? g.white : g.black).name.toLowerCase() === u)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    // The same game brought in twice (from chess.com and from a PGN) counts once.
+    .filter((g) => {
+      const k = g.url || `${g.createdAt}|${g.white.name}|${g.black.name}|${g.moves.length}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   return keep ? mine.slice(0, keep) : mine;
 }
 let resync = false;

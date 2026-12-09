@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { START_FEN } from './chess/utils';
 import type { GameRecord } from './storage/db';
 import type { GameReview } from './review/types';
-import { buildTree, fenKey, findLeaks, lineText } from './explorer';
+import { bestAndWorst, buildTree, fenKey, findLeaks, lineText, nodeAt } from './explorer';
 import type { StatGame } from './stats';
 
 let n = 0;
@@ -84,5 +84,41 @@ describe('opening explorer', () => {
     const leak = findLeaks(t).find((l) => l.edge.san === 'Bf4')!;
     expect(leak.why).toContain('it was a mistake in 2 of 2 reviewed games');
     expect(leak.instead).toBe('Nf3');
+  });
+});
+
+describe('stepping and the best and worst openings', () => {
+  // Names by the first move: 1.e4 is "King's Pawn", 1.d4 "Queen's Pawn".
+  const named = {
+    has: () => false,
+    classify: (fens: string[]) => (fens.length < 2 ? null : { name: fens[1].split('/')[4] === '4P3' ? "King's Pawn" : "Queen's Pawn" }),
+  };
+  const list = [
+    game(['e4', 'e5'], '1-0'),
+    game(['e4', 'c5'], '1-0'),
+    game(['e4', 'e6'], '1/2-1/2'),
+    game(['d4', 'd5'], '0-1'),
+    game(['d4', 'Nf6'], '0-1'),
+    game(['d4', 'e6'], '1-0'),
+  ];
+  const tree = buildTree(list, 'w', named as never);
+
+  it('finds the node for a line, and nothing for a line never played', () => {
+    expect(nodeAt(tree, ['e4'])?.games).toBe(3);
+    expect(nodeAt(tree, ['h4'])).toBeUndefined();
+    expect(nodeAt(tree, ['e4', 'Ke7?'])).toBeUndefined();
+  });
+
+  it('puts the openings you score best in first and the worst last', () => {
+    const { best, worst } = bestAndWorst(tree, 6);
+    expect(best.map((n) => n.name)).toEqual(["King's Pawn"]);
+    expect(best[0].score).toBeCloseTo(2.5 / 3);
+    expect(worst.map((n) => n.name)).toEqual(["Queen's Pawn"]);
+  });
+
+  it('leaves out openings with too few games', () => {
+    const { best, worst } = bestAndWorst(tree, 100);
+    expect(best).toEqual([]);
+    expect(worst).toEqual([]);
   });
 });

@@ -925,6 +925,10 @@ h3 {
   user-select: none;
   touch-action: none;
 }
+/* A board you can't move on shouldn't stop the page scrolling under your thumb. */
+.board-wrap.view-only {
+  touch-action: pan-y;
+}
 
 /* Looking back through a game in progress: touching the board returns to it (an invisible layer). */
 .back-to-live {
@@ -1187,7 +1191,7 @@ cg-board square.hl-target {
 }
 
 .board-placeholder {
-  width: var(--board);
+  width: calc(var(--board) * var(--board-scale, 1));
   aspect-ratio: 1;
   background: var(--surface-2);
 }
@@ -1230,7 +1234,7 @@ cg-board square.hl-target {
 
 .board-column {
   --board: min(calc(100vh - 128px), calc(100vw - var(--sidebar) - 470px));
-  width: calc(var(--board) + var(--evalbar, 0px));
+  width: calc(var(--board) * var(--board-scale, 1) + var(--evalbar, 0px));
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1240,11 +1244,12 @@ cg-board square.hl-target {
   display: flex;
   gap: 8px;
   align-items: stretch;
+  justify-content: center;
   position: relative;
 }
 
 .board-row .board-wrap {
-  width: var(--board);
+  width: calc(var(--board) * var(--board-scale, 1));
   flex: none;
 }
 

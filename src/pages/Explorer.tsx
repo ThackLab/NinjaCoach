@@ -1,18 +1,21 @@
 // `#/openings`: the opening explorer, from your own games. Step through the
-// positions you reach, see every move played there (yours and theirs) with
-// how you scored after it, and at the top the moves that cost you, with what
-// Stockfish played instead.
-import { useMemo, useState } from 'react';
+// positions you reach with the buttons under the board (or swipe it, or the
+// arrow keys): back, forward, start and end, and forward again after going
+// back retraces the line you were on. The board and the buttons stay at the
+// top while the moves played there (yours and theirs, with how you scored
+// after each), the moves that cost you and your best and worst openings
+// scroll underneath.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
-import { ChevronLeft, ChevronsLeft } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { Board } from '../components/Board';
 import { San } from '../components/Rich';
 import { PageHead, SectionTitle } from '../components/ui';
 import { Segmented } from '../components/Widgets';
 import { getOpeningBook } from '../lib/chess/openings';
-import { buildTree, fenKey, findLeaks, lineText, type ExplorerEdge } from '../lib/explorer';
+import { bestAndWorst, buildTree, fenKey, findLeaks, lineText, nodeAt, type ExplorerEdge } from '../lib/explorer';
 import { navigate } from '../lib/router';
 import { useStatGames } from '../state/statGames';
 import { useSync } from '../state/sync';
@@ -21,13 +24,22 @@ import { GamePickers } from '../components/Pickers';
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+/** Where you are: the line you've walked, and how far along it the board is. */
+interface Walk {
+  path: string[];
+  at: number;
+}
+
 export function ExplorerPage() {
   const all = useStatGames();
   const keep = useSync((s) => s.keep);
   const [color, setColor] = useState<Color>('w');
-  const [line, setLine] = useState<string[]>([]);
+  const [walk, setWalk] = useState<Walk>({ path: [], at: 0 });
   const tree = useMemo(() => (all ? buildTree(all, color, getOpeningBook()) : null), [all, color]);
   const leaks = useMemo(() => (tree ? findLeaks(tree) : []), [tree]);
+  const total = tree?.nodes.get(tree.root)?.games ?? 0;
+  const table = useMemo(() => (tree ? bestAndWorst(tree, total) : { best: [], worst: [] }), [tree, total]);
+  const line = useMemo(() => walk.path.slice(0, walk.at), [walk]);
 
   const pos = useMemo(() => {
     const c = new Chess();
@@ -41,9 +53,7 @@ export function ExplorerPage() {
   const node = tree?.nodes.get(fenKey(pos.fen));
   const parentEdge = useMemo(() => {
     if (!tree || !line.length) return undefined;
-    const c = new Chess();
-    line.slice(0, -1).forEach((s) => c.move(s));
-    return tree.nodes.get(fenKey(c.fen()))?.moves.find((e) => e.san === line[line.length - 1]);
+    return nodeAt(tree, line.slice(0, -1))?.moves.find((e) => e.san === line[line.length - 1]);
   }, [tree, line]);
 
   const shapes = useMemo<DrawShape[]>(() => {
@@ -51,40 +61,201 @@ export function ExplorerPage() {
     return [{ orig: node.best.uci.slice(0, 2) as Key, dest: node.best.uci.slice(2, 4) as Key, brush: 'green' }];
   }, [node]);
 
-  if (!all || !tree) return <div className="page narrow">Loading…</div>;
-  const total = tree.nodes.get(tree.root)?.games ?? 0;
+  // Moving along. Forward retraces the line you were on; past its end it follows the move
+  // you (or they) played most here.
+  const nav = useRef({ back: () => {}, forward: () => {}, start: () => {}, end: () => {} });
+  const canBack = walk.at > 0;
+  const nextMove = walk.at < walk.path.length ? walk.path[walk.at] : node?.moves[0]?.san;
+  nav.current = {
+    back: () => setWalk((w) => ({ ...w, at: Math.max(0, w.at - 1) })),
+    start: () => setWalk((w) => ({ ...w, at: 0 })),
+    forward: () => {
+      if (!nextMove) return;
+      setWalk((w) => (w.at < w.path.length ? { ...w, at: w.at + 1 } : { path: [...w.path, nextMove], at: w.at + 1 }));
+    },
+    end: () => {
+      if (!tree) return;
+      setWalk((w) => {
+        if (w.at < w.path.length) return { ...w, at: w.path.length };
+        // Already at the end: follow the most played moves while more than one game went that way
+        // (or, from where your games split, the one game's moves to where it leaves the tree).
+        const follow = (min: number) => {
+          const path = [...w.path];
+          for (let n = nodeAt(tree, path); n && path.length < 40;) {
+            const e = n.moves[0];
+            if (!e || e.games < min) break;
+            path.push(e.san);
+            n = tree.nodes.get(e.to);
+          }
+          return path;
+        };
+        let path = follow(2);
+        if (path.length === w.path.length) path = follow(1);
+        return { path, at: path.length };
+      });
+    },
+  };
+  const go = (san: string) =>
+    setWalk((w) => (w.path[w.at] === san ? { ...w, at: w.at + 1 } : { path: [...w.path.slice(0, w.at), san], at: w.at + 1 }));
+  const show = (path: string[], at = path.length) => setWalk({ path, at });
 
-  const go = (san: string) => setLine((l) => [...l, san]);
+  // The arrow keys, on a keyboard.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+      const act = { ArrowLeft: 'back', ArrowRight: 'forward', Home: 'start', End: 'end' }[e.key] as keyof typeof nav.current | undefined;
+      if (!act) return;
+      e.preventDefault();
+      nav.current[act]();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Swipe the board: left for forward, right for back.
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    touch.current = t ? { x: t.clientX, y: t.clientY } : null;
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const s = touch.current;
+    const t = e.changedTouches[0];
+    touch.current = null;
+    if (!s || !t) return;
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (dx < 0) nav.current.forward();
+    else nav.current.back();
+  };
+
+  // Keep the current move in view in the strip of moves.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    const on = el?.querySelector<HTMLElement>('.ex-tok.on');
+    if (!el) return;
+    if (!on) {
+      el.scrollLeft = 0;
+      return;
+    }
+    const left = on.offsetLeft - el.offsetLeft;
+    if (left < el.scrollLeft + 8) el.scrollLeft = Math.max(0, left - 24);
+    else if (left + on.offsetWidth > el.scrollLeft + el.clientWidth - 8) el.scrollLeft = left + on.offsetWidth - el.clientWidth + 24;
+  }, [walk]);
+
+  if (!all || !tree) return <div className="page narrow">Loading…</div>;
+
   const yourTurn = pos.turn === color;
+  const here = node && line.length ? `${node.games} game${node.games === 1 ? '' : 's'} · you score ${pct(node.score)}` : `${total} games`;
 
   return (
     <div className="page narrow explorer">
       <PageHead
         title="Opening explorer"
-        sub={`From your ${keep ? `last ${keep}` : ''} games${keep ? '' : ', all of them'} as ${color === 'w' ? 'White' : 'Black'}: ${total}`}
+        sub={`Your ${keep ? `last ${keep}` : 'games, all of them'}${keep ? ' games' : ''} as ${color === 'w' ? 'White' : 'Black'}`}
         back="/stats"
       />
-      <Segmented
-        value={color}
-        onChange={(c) => {
-          setColor(c);
-          setLine([]);
-        }}
-        options={[
-          { value: 'w', label: 'As White' },
-          { value: 'b', label: 'As Black' },
-        ]}
-      />
-      <div className="st-pickers" style={{ marginTop: 10 }}>
+      <div className="ex-controls">
+        <Segmented
+          value={color}
+          onChange={(c) => {
+            setColor(c);
+            show([]);
+          }}
+          options={[
+            { value: 'w', label: 'White' },
+            { value: 'b', label: 'Black' },
+          ]}
+        />
         <GamePickers />
       </div>
 
-      {leaks.length > 0 && line.length === 0 && (
+      <div className="ex-stage">
+        <div className="ex-where">
+          <b>{node?.name ?? (line.length ? 'Your games from here' : 'Start position')}</b>
+          <span className="faint">{node ? here : 'Your games never reached here'}</span>
+        </div>
+        <div className="ex-board" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+          <Board
+            fen={pos.fen}
+            orientation={color === 'w' ? 'white' : 'black'}
+            viewOnly
+            lastMove={pos.last ? [pos.last.from, pos.last.to] : undefined}
+            shapes={shapes}
+          />
+        </div>
+        <div className="ex-nav">
+          <button className="ex-btn" onClick={() => nav.current.start()} disabled={!canBack} aria-label="Back to the start">
+            <ChevronsLeft size={22} />
+          </button>
+          <button className="ex-btn" onClick={() => nav.current.back()} disabled={!canBack} aria-label="Back one move">
+            <ChevronLeft size={22} />
+          </button>
+          <div className="ex-strip" ref={strip}>
+            {walk.path.length === 0 && <span className="faint ex-strip-empty">Tap a move or ▶</span>}
+            {walk.path.map((san, i) => (
+              <button
+                key={`${i}${san}`}
+                className={`ex-tok ${i === walk.at - 1 ? 'on' : ''} ${i >= walk.at ? 'ahead' : ''}`}
+                onClick={() => setWalk((w) => ({ ...w, at: i + 1 }))}
+              >
+                {i % 2 === 0 && <span className="ex-num">{i / 2 + 1}.</span>}
+                <San san={san} />
+              </button>
+            ))}
+          </div>
+          <button className="ex-btn" onClick={() => nav.current.forward()} disabled={!nextMove} aria-label="Forward one move">
+            <ChevronRight size={22} />
+          </button>
+          <button className="ex-btn" onClick={() => nav.current.end()} disabled={!nextMove} aria-label="To the end of the line">
+            <ChevronsRight size={22} />
+          </button>
+        </div>
+      </div>
+
+      {node?.best && (
+        <p className="faint ex-best">
+          {yourTurn ? 'Stockfish would play' : 'Their best move, says Stockfish'}: <San san={node.best.san} chip /> (green arrow)
+        </p>
+      )}
+
+      {node && node.moves.length > 0 ? (
+        <div className="ex-moves">
+          <div className="ex-head faint">{yourTurn ? 'Your moves here' : 'What they play here'}</div>
+          {node.moves.map((e) => (
+            <MoveRow key={e.uci} e={e} best={node.best?.uci === e.uci} next={walk.path[walk.at] === e.san} onClick={() => go(e.san)} />
+          ))}
+        </div>
+      ) : (
+        <p className="muted">{line.length ? 'Your games go their own ways from here.' : 'No games as this colour yet.'}</p>
+      )}
+
+      {(table.best.length > 0 || table.worst.length > 0) && (
+        <>
+          <SectionTitle>Where you win most and least</SectionTitle>
+          <div className="ex-table">
+            {[...table.best.map((n) => ({ n, good: true })), ...table.worst.map((n) => ({ n, good: false }))].map(({ n, good }) => (
+              <button key={n.key} className={`ex-open ${good ? 'good' : 'bad'}`} onClick={() => show(n.line)}>
+                <span className="ex-open-name">{n.name}</span>
+                <span className="faint ex-count">
+                  {n.games} games · {n.w}W {n.d}D {n.l}L
+                </span>
+                <span className="ex-score">{pct(n.score)}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {leaks.length > 0 && (
         <>
           <SectionTitle>Where your openings go wrong</SectionTitle>
           <div className="ex-leaks">
             {leaks.map((l) => (
-              <button key={`${l.node.key}|${l.edge.san}`} className="ex-leak" onClick={() => setLine(l.node.line)}>
+              <button key={`${l.node.key}|${l.edge.san}`} className="ex-leak" onClick={() => show([...l.node.line, l.edge.san], l.node.line.length)}>
                 <span className="ex-leak-line">{lineText([...l.node.line, l.edge.san])}</span>
                 <span className="ex-leak-why">
                   {l.edge.mine ? 'Your move: ' : 'Their move: '}
@@ -94,43 +265,6 @@ export function ExplorerPage() {
             ))}
           </div>
         </>
-      )}
-
-      <SectionTitle>{node?.name ?? (line.length ? 'Your games from here' : 'Your first moves')}</SectionTitle>
-      <div className="ex-board">
-        <Board
-          fen={pos.fen}
-          orientation={color === 'w' ? 'white' : 'black'}
-          viewOnly
-          lastMove={pos.last ? [pos.last.from, pos.last.to] : undefined}
-          shapes={shapes}
-        />
-      </div>
-      <div className="ex-nav">
-        <button className="btn small" onClick={() => setLine([])} disabled={!line.length} aria-label="Back to the start">
-          <ChevronsLeft size={16} />
-        </button>
-        <button className="btn small" onClick={() => setLine((l) => l.slice(0, -1))} disabled={!line.length} aria-label="Back one move">
-          <ChevronLeft size={16} />
-        </button>
-        <span className="ex-line">{line.length ? lineText(line) : 'Start position'}</span>
-      </div>
-
-      {node?.best && (
-        <p className="faint ex-best">
-          {yourTurn ? "Stockfish's move for you here" : 'Their best move here, says Stockfish'}: <San san={node.best.san} chip /> (the green arrow)
-        </p>
-      )}
-
-      {node && node.moves.length > 0 ? (
-        <div className="ex-moves">
-          <div className="ex-head faint">{yourTurn ? 'Your moves here' : 'What your opponents play here'}</div>
-          {node.moves.map((e) => (
-            <MoveRow key={e.uci} e={e} best={node.best?.uci === e.uci} onClick={() => go(e.san)} />
-          ))}
-        </div>
-      ) : (
-        <p className="muted">{line.length ? 'Your games go their own ways from here.' : 'No games as this colour yet.'}</p>
       )}
 
       {parentEdge && parentEdge.gameIds.length > 0 && (
@@ -160,9 +294,9 @@ export function ExplorerPage() {
   );
 }
 
-function MoveRow({ e, best, onClick }: { e: ExplorerEdge; best: boolean; onClick: () => void }) {
+function MoveRow({ e, best, next, onClick }: { e: ExplorerEdge; best: boolean; next: boolean; onClick: () => void }) {
   return (
-    <button className="ex-move" onClick={onClick}>
+    <button className={`ex-move ${next ? 'next' : ''}`} onClick={onClick}>
       <span className="ex-san">
         <San san={e.san} chip />
         {e.book && <span className="ex-tag">book</span>}
