@@ -7,6 +7,7 @@
 import { Chess, type Color } from 'chess.js';
 import type { OpeningBook } from './chess/openings';
 import { START_FEN, playUci } from './chess/utils';
+import { describeMaterial, lineMaterial } from './chess/tactics';
 import type { StatGame } from './stats';
 import { outcomeOf } from './stats';
 
@@ -49,8 +50,8 @@ export interface ExplorerNode {
   d: number;
   l: number;
   score: number;
-  /** Stockfish's move here (from the deepest reviewed look), when known. */
-  best?: { san: string; uci: string; depth: number };
+  /** Stockfish's move here (from the deepest reviewed look), when known, with its line. */
+  best?: { san: string; uci: string; depth: number; pv?: string[] };
   moves: ExplorerEdge[];
 }
 
@@ -132,7 +133,7 @@ export function buildTree(list: StatGame[], color: Color, book?: OpeningBook | n
       const pos = x.review?.positions[i];
       const bestUci = pos?.lines[0]?.pv[0];
       if (pos && bestUci && (!here.best || pos.depth > here.best.depth))
-        here.best = { san: pos.lines[0].san[0] ?? bestUci, uci: bestUci, depth: pos.depth };
+        here.best = { san: pos.lines[0].san[0] ?? bestUci, uci: bestUci, depth: pos.depth, pv: pos.lines[0].pv };
       // A game that comes back to a position (a repetition) counts there once.
       if (!seenHere.has(to.key)) {
         to.games++;
@@ -165,7 +166,13 @@ export function buildTree(list: StatGame[], color: Color, book?: OpeningBook | n
 export interface Leak {
   node: ExplorerNode;
   edge: ExplorerEdge;
-  /** "You score 20% after this", "a mistake in 2 of 3 games"... */
+  /**
+   * costs: your move, flagged by the reviews, and you score badly after it.
+   * works: your move, flagged by the reviews, but you still score well with it.
+   * theirs: their move, after which you score badly.
+   */
+  kind: 'costs' | 'works' | 'theirs';
+  /** "You score 20% after it (1W 0D 4L)...", in plain words. */
   why: string;
   /** What Stockfish played here instead, when it's different. */
   instead?: string;
@@ -173,10 +180,26 @@ export interface Leak {
   weight: number;
 }
 
+/** "2.dxe5" or "2...Nf6": a move with its number, for the move after `ply` plies. */
+export const numbered = (ply: number, san: string) => `${Math.floor(ply / 2) + 1}${ply % 2 === 0 ? '.' : '...'}${san}`;
+
+const tally = (e: { w: number; d: number; l: number }) => `${e.w}W ${e.d}D ${e.l}L`;
+
+/** "2.dxe5 wins a pawn" or just "2.dxe5", from Stockfish's line. */
+function betterMove(n: ExplorerNode, color: Color): string | undefined {
+  if (!n.best) return undefined;
+  const label = numbered(n.ply, n.best.san);
+  if (!n.best.pv?.length) return label;
+  const m = lineMaterial(n.fen, n.best.pv, color, 8);
+  return m.delta >= 1 ? `${label}, which wins ${describeMaterial(m.delta, m.wonPieces, m.lostPieces)}` : label;
+}
+
 /**
- * The moves that cost you in the opening: your own moves that were often
- * mistakes or after which you score badly, and opponents' moves you don't
- * handle well (where you score badly after them).
+ * The moves that cost you in the opening: your own moves that the reviews
+ * flag (a mistake or a miss in at least half the games, or a real loss on
+ * average), and opponents' moves you don't handle well. Losing after a move
+ * doesn't make it the culprit, and nor does Stockfish merely preferring
+ * another move: the reviews have to say it lost something.
  */
 export function findLeaks(tree: ExplorerTree, minGames = 2): Leak[] {
   const out: Leak[] = [];
@@ -185,24 +208,34 @@ export function findLeaks(tree: ExplorerTree, minGames = 2): Leak[] {
       if (e.games < minGames) continue;
       const pct = Math.round(e.score * 100);
       if (e.mine) {
-        const errorRate = e.reviewed ? e.errors / e.reviewed : 0;
+        if (!e.reviewed) continue;
+        const errorRate = e.errors / e.reviewed;
         const instead = n.best && n.best.uci !== e.uci ? n.best.san : undefined;
-        // Losing after a move doesn't make it the culprit: only when the reviews call it a
-        // mistake, or Stockfish preferred another move here.
-        const bad = errorRate >= 0.5 || e.avgLoss >= 0.08 || (e.score <= 0.35 && !!instead);
-        if (!bad) continue;
-        const parts = [`you score ${pct}% after it (${e.w}W ${e.d}D ${e.l}L)`];
-        if (e.errors) parts.push(`it was a mistake in ${e.errors} of ${e.reviewed} reviewed games`);
-        out.push({ node: n, edge: e, why: parts.join(', and '), instead, weight: e.games * (1 - e.score) + e.errors * 2 + (instead ? 1 : 0) });
+        const flagged = errorRate >= 0.5 || e.avgLoss >= 0.08 || (e.score <= 0.35 && !!instead && e.avgLoss >= 0.04);
+        if (!flagged) continue;
+        const better = instead ? betterMove(n, tree.color) : undefined;
+        const how = e.errors
+          ? `the review flagged it as a mistake in ${e.errors} of ${e.reviewed} game${e.reviewed === 1 ? '' : 's'}`
+          : `on average it gives away ${Math.round(e.avgLoss * 100)}% of your winning chances`;
+        const works = e.score >= 0.5;
+        const why = works
+          ? `It works for you so far: you score ${pct}% with it (${tally(e)}). But ${how}.${better ? ` Better: ${better}.` : ''}`
+          : `You score ${pct}% after it (${tally(e)}), and ${how}.${better ? ` Better: ${better}.` : ''}`;
+        const weight = e.games * (1 - e.score) + e.errors * 2 + (instead ? 1 : 0);
+        out.push({ node: n, edge: e, kind: works ? 'works' : 'costs', why, instead, weight: works ? weight * 0.5 : weight });
       } else if (e.score <= 0.35) {
         // Their move, which you don't handle well: what do you usually answer, and how did it go?
         const next = tree.nodes.get(e.to);
         const reply = next?.moves.find((m) => m.mine);
-        const instead = next?.best && reply && next.best.uci !== reply.uci ? next.best.san : undefined;
+        // Stockfish's reply only when yours was flagged too: you can lose after a good answer.
+        const replyFlagged = !!reply?.reviewed && (reply.errors / reply.reviewed >= 0.5 || reply.avgLoss >= 0.04);
+        const instead = next?.best && reply && replyFlagged && next.best.uci !== reply.uci ? next.best.san : undefined;
+        const better = instead && next ? betterMove(next, tree.color) : undefined;
         out.push({
           node: n,
           edge: e,
-          why: `you score ${pct}% when they play it (${e.w}W ${e.d}D ${e.l}L)${reply ? `; you usually answer ${reply.san}` : ''}`,
+          kind: 'theirs',
+          why: `You score ${pct}% when they play it (${tally(e)})${reply ? `. You usually answer ${reply.san}` : ''}${better ? `; Stockfish plays ${better}` : ''}.`,
           instead,
           weight: e.games * (1 - e.score),
         });

@@ -1161,6 +1161,19 @@ body .orientation-black coords.files coord:nth-child(odd) {
   font: inherit;
   text-align: left;
 }
+.ex-leak.works {
+  border-left-color: #e8a33d;
+}
+.ex-leak-kind {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--st-loss);
+}
+.ex-leak.works .ex-leak-kind {
+  color: #e8a33d;
+}
 .ex-leak-line {
   font-weight: 700;
   color: var(--text);

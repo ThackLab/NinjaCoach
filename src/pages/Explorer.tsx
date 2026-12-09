@@ -15,7 +15,7 @@ import { San } from '../components/Rich';
 import { PageHead, SectionTitle } from '../components/ui';
 import { Segmented } from '../components/Widgets';
 import { getOpeningBook } from '../lib/chess/openings';
-import { bestAndWorst, buildTree, fenKey, findLeaks, lineText, nodeAt, type ExplorerEdge } from '../lib/explorer';
+import { bestAndWorst, buildTree, fenKey, findLeaks, lineText, nodeAt, type ExplorerEdge, type Leak } from '../lib/explorer';
 import { navigate } from '../lib/router';
 import { useStatGames } from '../state/statGames';
 import { useSync } from '../state/sync';
@@ -23,6 +23,12 @@ import { WdlBar } from './Stats';
 import { GamePickers } from '../components/Pickers';
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+const LEAK_LABEL: Record<Leak['kind'], string> = {
+  costs: 'Your move · costing you',
+  works: "Your move · works, but there's better",
+  theirs: 'Their move · you struggle against it',
+};
 
 /** Where you are: the line you've walked, and how far along it the board is. */
 interface Walk {
@@ -255,12 +261,14 @@ export function ExplorerPage() {
           <SectionTitle>Where your openings go wrong</SectionTitle>
           <div className="ex-leaks">
             {leaks.map((l) => (
-              <button key={`${l.node.key}|${l.edge.san}`} className="ex-leak" onClick={() => show([...l.node.line, l.edge.san], l.node.line.length)}>
+              <button
+                key={`${l.node.key}|${l.edge.san}`}
+                className={`ex-leak ${l.kind}`}
+                onClick={() => show([...l.node.line, l.edge.san], l.node.line.length)}
+              >
+                <span className="ex-leak-kind">{LEAK_LABEL[l.kind]}</span>
                 <span className="ex-leak-line">{lineText([...l.node.line, l.edge.san])}</span>
-                <span className="ex-leak-why">
-                  {l.edge.mine ? 'Your move: ' : 'Their move: '}
-                  {l.why}.{l.instead ? ` Stockfish plays ${l.instead} here instead.` : ''}
-                </span>
+                <span className="ex-leak-why">{l.why}</span>
               </button>
             ))}
           </div>

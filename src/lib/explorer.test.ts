@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { START_FEN } from './chess/utils';
 import type { GameRecord } from './storage/db';
 import type { GameReview } from './review/types';
-import { bestAndWorst, buildTree, fenKey, findLeaks, lineText, nodeAt } from './explorer';
+import { bestAndWorst, buildTree, fenKey, findLeaks, lineText, nodeAt, numbered } from './explorer';
 import type { StatGame } from './stats';
 
 let n = 0;
@@ -66,7 +66,8 @@ describe('opening explorer', () => {
   it('finds the moves that cost you', () => {
     const leaks = findLeaks(tree);
     const c5 = leaks.find((l) => l.edge.san === 'c5')!;
-    expect(c5.why).toContain('you score 0% when they play it');
+    expect(c5.kind).toBe('theirs');
+    expect(c5.why).toContain('You score 0% when they play it');
     expect(lineText([...c5.node.line, c5.edge.san])).toBe('1.d4 d5 2.Bf4 c5');
   });
 
@@ -82,8 +83,38 @@ describe('opening explorer', () => {
       }) as unknown as GameReview;
     const t = buildTree([game(['d4', 'd5', 'Bf4'], '0-1', 'w', rev(true)), game(['d4', 'd5', 'Bf4'], '1/2-1/2', 'w', rev(true))], 'w');
     const leak = findLeaks(t).find((l) => l.edge.san === 'Bf4')!;
-    expect(leak.why).toContain('it was a mistake in 2 of 2 reviewed games');
+    expect(leak.kind).toBe('costs');
+    expect(leak.why).toContain('the review flagged it as a mistake in 2 of 2 games');
     expect(leak.instead).toBe('Nf3');
+  });
+});
+
+describe('what counts as an opening leak', () => {
+  // A review of a three-move game: the third move (yours, as White) classed as given, Stockfish's line before it.
+  const rev = (classification: string, epLoss: number, pv: string[], san: string[]) =>
+    ({
+      moves: [0, 1, 2].map((i) => ({ classification: i === 2 ? classification : 'best', epLoss: i === 2 ? epLoss : 0 })),
+      positions: [0, 1, 2].map((i) => ({ fen: '', depth: 16, lines: i === 2 ? [{ score: { type: 'cp', value: 90 }, pv, san, depth: 16 }] : [] })),
+    }) as unknown as GameReview;
+
+  it('says a flagged move works for you when you win with it, and what the better move wins', () => {
+    const englund = (r: GameRecord['result']) => game(['d4', 'e5', 'c3'], r, 'w', rev('miss', 0.12, ['d4e5'], ['dxe5']));
+    const t = buildTree([englund('1-0'), englund('1-0'), englund('1-0'), englund('1-0'), englund('0-1')], 'w');
+    const leak = findLeaks(t).find((l) => l.edge.san === 'c3')!;
+    expect(leak.kind).toBe('works');
+    expect(leak.why).toContain('It works for you so far: you score 80% with it (4W 0D 1L)');
+    expect(leak.why).toContain('2.dxe5, which wins a pawn');
+  });
+
+  it("doesn't blame a sound move for games lost later, even when Stockfish preferred another", () => {
+    const qgd = () => game(['d4', 'd5', 'c3'], '0-1', 'w', rev('good', 0.01, ['c2c4'], ['c4']));
+    const t = buildTree([qgd(), qgd(), qgd()], 'w');
+    expect(findLeaks(t).find((l) => l.edge.san === 'c3')).toBeUndefined();
+  });
+
+  it('numbers moves for either side', () => {
+    expect(numbered(2, 'dxe5')).toBe('2.dxe5');
+    expect(numbered(3, 'Nf6')).toBe('2...Nf6');
   });
 });
 
