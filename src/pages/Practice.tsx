@@ -171,8 +171,9 @@ export function PracticePage() {
     playSound(soundForSan(mv.san));
     setTried(uci);
     let ok = uci === current.solution[0] || c.isCheckmate();
-    let reply: string | undefined;
+    let replyLine: string[] = [];
     let ep = 1;
+    let epBest: number | undefined;
     if (!ok) {
       const ticket = ++checking.current;
       setPhase('checking');
@@ -202,8 +203,9 @@ export function PracticePage() {
         answerMates: sol.isCheckmate(),
         firstMove: true,
       });
-      reply = a.lines[0]?.pv[0];
+      replyLine = a.lines[0]?.pv ?? [];
       ep = cpToExpected(a.lines[0] ? sign * scoreToCp(a.lines[0].score) : -99999);
+      epBest = cpToExpected(sign * scoreToCp(b.lines[0].score));
     }
     playSound(ok ? 'correct' : 'wrong');
     setPhase(ok ? 'correct' : 'wrong');
@@ -212,7 +214,7 @@ export function PracticePage() {
       await grade(current, true);
     } else {
       setStreak(0);
-      setRefutation(refutationText(c.fen(), reply, ep));
+      setRefutation(refutationText(c.fen(), replyLine, ep, epBest));
       if (firstTry) await grade(current, false);
       setFirstTry(false);
     }

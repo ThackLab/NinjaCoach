@@ -113,9 +113,9 @@ function lineNote(fen: string, line: string[], you: Color): string {
   const c = new Chess(fen);
   const said: string[] = [];
   let lastCap: string | undefined;
-  for (const u of line) {
+  for (const [i, u] of line.entries()) {
     const pos = c.fen();
-    const { caption, san } = captionMove(pos, u, you, lastCap);
+    const { caption, san } = captionMove(pos, u, you, lastCap, line.slice(i + 1));
     const m = playUci(c, u);
     if (!m) break;
     lastCap = m.captured ? m.to : undefined;

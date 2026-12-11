@@ -98,7 +98,7 @@ export function explainPuzzle(p: TacticPuzzle): string {
     const n = Math.ceil(line.length / 2);
     return n === 1 ? `${sans[0]} is checkmate.` : `${sans[0]} starts a forced mate in ${n}: ${sans.join(' ')}.`;
   }
-  const motif = moveMotifs(fen, line[0]).find((m) => m.kind !== 'centre' && m.kind !== 'develops');
+  const motif = moveMotifs(fen, line[0], undefined, line.slice(1)).find((m) => m.kind !== 'centre' && m.kind !== 'develops');
   const mat = lineMaterial(fen, line, solver, 12);
   const gain = mat.delta >= 1 ? ` In the end you win ${describeMaterial(mat.delta, mat.wonPieces, mat.lostPieces)}.` : '';
   return `${sans[0]}${motif ? ` ${motif.text}` : ''}.${gain}`;

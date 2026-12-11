@@ -74,7 +74,7 @@ function bestMoveIdea(p: PositionEval, color: Color, recaptureSquare?: string): 
     const n = mateIn(best.score);
     return n === 1 ? 'is checkmate' : `forces checkmate in ${n} (${lineText(p, n * 2 - 1)})`;
   }
-  const motifs = moveMotifs(p.fen, best.pv[0], recaptureSquare);
+  const motifs = moveMotifs(p.fen, best.pv[0], recaptureSquare, best.pv.slice(1));
   const mat = lineMaterial(p.fen, best.pv, color, 10);
   const key = motifs.find((m) => TACTICAL.includes(m.kind));
   if (mat.delta >= 1) {
@@ -122,7 +122,7 @@ function punishment(input: ExplainInput): { text: string; squares: string[]; tag
   }
   // Material over our move + the reply line, so trades are not mistaken for losses.
   const mat = lineMaterial(before.fen, [uci, ...reply.pv], color, 11);
-  const replyMotifs = moveMotifs(after.fen, reply.pv[0], input.san.includes('x') ? uci.slice(2, 4) : undefined);
+  const replyMotifs = moveMotifs(after.fen, reply.pv[0], input.san.includes('x') ? uci.slice(2, 4) : undefined, reply.pv.slice(1));
   const tactic = replyMotifs.find((m) => TACTICAL.includes(m.kind) && m.kind !== 'threatensMate');
   if (mat.delta <= -1) {
     const what = describeMaterial(-mat.delta, mat.lostPieces, mat.wonPieces);
@@ -158,7 +158,7 @@ function punishment(input: ExplainInput): { text: string; squares: string[]; tag
       tags: ['losesMaterial'],
     };
   }
-  if (tactic) return { text: `It allows ${replySan}, which ${tactic.text}.`, squares: tactic.squares ?? [], tags: [`allows:${tactic.kind}`] };
+  // A fork or pin that doesn't cost you anything in the engine's line isn't why the move is bad.
   if (replyMotifs.some((m) => m.kind === 'threatensMate'))
     return { text: `Your opponent gets a dangerous attack with ${replySan}.`, squares: [], tags: ['attack'] };
   return { text: '', squares: [], tags: [] };
@@ -193,7 +193,7 @@ function sacrificeName(amount: number, piece?: PieceSymbol): string {
 export function explainMove(input: ExplainInput): Explanation {
   const { classification: cls, san, color, before, after } = input;
   const best = before.lines[0]?.san[0] ?? null;
-  const played: Motif[] = moveMotifs(before.fen, input.uci, input.recaptureSquare);
+  const played: Motif[] = moveMotifs(before.fen, input.uci, input.recaptureSquare, after.lines[0]?.pv);
   const playedMain = played.find((m) => m.kind !== 'check') ?? played[0];
   const tags = played.map((m) => m.kind as string);
 

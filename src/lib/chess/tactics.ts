@@ -180,6 +180,8 @@ export type MotifKind =
   | 'discovered'
   | 'discoveredCheck'
   | 'freePiece'
+  /** A capture the other side wins back in the engine's line: neither free nor winning. */
+  | 'takes'
   | 'recapture'
   | 'winsMaterial'
   | 'threatensMate'
@@ -257,9 +259,13 @@ const plural = (t: PieceSymbol) => `${PIECE_NAME[t]}s`;
 /**
  * Describes what a move does, most important idea first. `fenBefore` is the
  * position before the move; `recaptureSquare` is where the opponent just
- * captured (so taking back there is described as a recapture).
+ * captured (so taking back there is described as a recapture). `line` is the
+ * engine's continuation after the move, when known: a capture is only called
+ * free, or winning material, if the mover still has the material once that
+ * line is played out (nobody taking back on the square doesn't make a piece
+ * free when it's won back elsewhere a few moves later).
  */
-export function moveMotifs(fenBefore: string, uci: string, recaptureSquare?: string): Motif[] {
+export function moveMotifs(fenBefore: string, uci: string, recaptureSquare?: string, line?: string[]): Motif[] {
   const chess = new Chess(fenBefore);
   const me = chess.turn();
   const them = other(me);
@@ -270,6 +276,9 @@ export function moveMotifs(fenBefore: string, uci: string, recaptureSquare?: str
   const out: Motif[] = [];
   const board = chess.board();
   const name = PIECE_NAME[m.piece];
+  // What the mover still has once the engine's line is played out; getting mated in it counts as losing everything.
+  const outcome = line?.length ? lineMaterial(fenBefore, [uci, ...line], me, 10) : null;
+  const kept = !outcome ? null : outcome.mate && outcome.plies % 2 === 0 ? -99 : outcome.delta;
   const givesCheck = chess.inCheck();
 
   if (chess.isCheckmate()) return [{ kind: 'mate', text: 'delivers checkmate', squares: [m.to] }];
@@ -285,9 +294,19 @@ export function moveMotifs(fenBefore: string, uci: string, recaptureSquare?: str
     const recapture = see(chess, m.to);
     const net = capValue - recapture;
     const isRecapture = recaptureSquare === m.to;
+    const takes: Motif = {
+      kind: 'takes',
+      text: `takes the ${PIECE_NAME[m.captured]} on ${m.to}, but ${kept === -99 ? 'it walks into checkmate' : 'it gets won back'}`,
+      squares: [m.to],
+    };
     if (isRecapture) out.push({ kind: 'recapture', text: `recaptures the ${PIECE_NAME[m.captured]}`, squares: [m.to] });
-    else if (recapture === 0) out.push({ kind: 'freePiece', text: `captures a free ${PIECE_NAME[m.captured]}`, squares: [m.to] });
-    else if (net >= 1) out.push({ kind: 'winsMaterial', text: `wins material on ${m.to}`, squares: [m.to] });
+    else if (recapture === 0)
+      out.push(
+        kept === null || kept >= Math.max(1, capValue - 1)
+          ? { kind: 'freePiece', text: `captures a free ${PIECE_NAME[m.captured]}`, squares: [m.to] }
+          : takes,
+      );
+    else if (net >= 1) out.push(kept === null || kept >= 1 ? { kind: 'winsMaterial', text: `wins material on ${m.to}`, squares: [m.to] } : takes);
     else if (net === 0) {
       const text =
         m.piece === m.captured || PIECE_VALUE[m.piece] !== capValue
@@ -413,6 +432,7 @@ const MOTIF_PRIORITY: MotifKind[] = [
   'defends',
   'develops',
   'centre',
+  'takes',
   'trade',
   'check',
 ];
@@ -450,7 +470,8 @@ export function lineMaterial(fen: string, pv: string[], color: Color, maxPlies =
       break;
     }
     const next = pv[i + 1];
-    const nextIsCapture = next ? !!chess.get(next.slice(2, 4) as Square) || next.length === 5 : false;
+    // A line that stops on a capture stops mid-trade: the count waits for the position to settle.
+    const nextIsCapture = next ? !!chess.get(next.slice(2, 4) as Square) || next.length === 5 : !!m.captured && i > 0;
     if (!nextIsCapture && !chess.inCheck()) {
       best = { delta: materialBalance(chess, color) - start, plies: i + 1, lost: [...lost], won: [...won] };
     }

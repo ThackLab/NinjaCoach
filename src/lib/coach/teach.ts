@@ -240,10 +240,11 @@ function whatItAllowed(fen: string, you: Color, played: Move, reply: TeachLine |
   }
 
   if (!reply?.pv.length || !replyMove) return null;
-  const motifs = moveMotifs(a.fen(), reply.pv[0], played.captured ? played.to : undefined);
-  const tactic = motifs.find((m) => TACTICAL.includes(m.kind));
+  const motifs = moveMotifs(a.fen(), reply.pv[0], played.captured ? played.to : undefined, reply.pv.slice(1));
   const mat = lineMaterial(fen, [played.from + played.to + (played.promotion ?? ''), ...reply.pv], you, 11);
   const lose = mat.delta <= -1 ? describeMaterial(-mat.delta, mat.lostPieces, mat.wonPieces) : '';
+  // A fork or pin is only why it's bad if the engine's line really costs you something (or threatens mate).
+  const tactic = motifs.find((m) => TACTICAL.includes(m.kind) && (lose || m.kind === 'threatensMate'));
   if (tactic) {
     return {
       text: `${pick('allows', ['It allows', 'It lets them play', 'It gives them'])} ${replyMove.san}, which ${tactic.text}.${lose ? ` You lose ${lose}.` : ''}${tacticWhy(tactic, true)}`,
@@ -253,7 +254,7 @@ function whatItAllowed(fen: string, you: Color, played: Move, reply: TeachLine |
     };
   }
   if (lose) {
-    const { caption } = captionMove(a.fen(), reply.pv[0], you);
+    const { caption } = captionMove(a.fen(), reply.pv[0], you, undefined, reply.pv.slice(1));
     return {
       text: pick('costs', [
         `They answer ${replyMove.san} (${lower(caption).replace(/\.$/, '')}), and in the end it costs you ${lose}.`,
@@ -352,8 +353,9 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
   if (bm.captured) {
     const back = see(b, bm.to);
     const net = value(bm.captured) - back;
-    if (back === 0 || net >= 1) {
-      const mat = lineMaterial(fen, best.pv, you, 10);
+    const mat = lineMaterial(fen, best.pv, you, 10);
+    // Free (or a winning trade) only if the engine's line keeps it: not when it's won back a few moves on.
+    if ((back === 0 && mat.delta >= value(bm.captured) - 1) || (back > 0 && net >= 1 && mat.delta >= 1)) {
       const what = describeMaterial(mat.delta, mat.wonPieces, mat.lostPieces);
       const end =
         mat.delta >= 1 ? ` ${pick('capEnd', [`In the end you're ${what} up.`, `You come out ${what} up.`, `That leaves you ${what} up.`])}` : '';
@@ -378,12 +380,14 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
   }
 
   // A tactic: fork, pin, skewer, discovered attack, mate threat.
-  const motifs = moveMotifs(fen, best.pv[0]);
+  const motifs = moveMotifs(fen, best.pv[0], undefined, best.pv.slice(1));
   const tactic = motifs.find((m) => TACTICAL.includes(m.kind));
   if (tactic) {
     const hits = motifArrows(tactic, bm.to, 'good');
+    // "...so the other falls" only when the engine's line really wins something.
+    const wins = lineMaterial(fen, best.pv, you, 10).delta >= 1;
     return {
-      text: `${san} ${tactic.text}.${tactic.kind === 'threatensMate' ? ' They have to stop that, so you get time for your next idea.' : tacticWhy(tactic)}`,
+      text: `${san} ${tactic.text}.${tactic.kind === 'threatensMate' ? ' They have to stop that, so you get time for your next idea.' : wins ? tacticWhy(tactic) : ''}`,
       arrows: [moveArrow, ...hits],
       marks: hits.map((h) => ({ square: h.to, tone: 'info' as Tone })),
       tag: `tactic:${tactic.kind}`,
@@ -438,7 +442,7 @@ function whatBestDoes(fen: string, you: Color, best: TeachLine, epBest: number |
   if (next) {
     const pos = after(fen, best.pv.slice(0, 2));
     if (pos) {
-      const { caption, san: nextSan } = captionMove(pos.fen(), next, you);
+      const { caption, san: nextSan } = captionMove(pos.fen(), next, you, undefined, best.pv.slice(3));
       return {
         text: `${san} ${b.inCheck() ? 'gives check and ' : ''}prepares ${nextSan} next (${lower(caption).replace(/\.$/, '')}).`,
         arrows: [moveArrow],
@@ -577,7 +581,9 @@ function quizPly(fen: string, pv: string[]): { q: number; why: QuizWhy } | null 
     if (m.captured) {
       const back = see(c, m.to);
       const now = materialBalance(c, you);
-      if (now - start >= 1 && now > was && (back === 0 || value(m.captured) - back >= 1)) return { q: i, why: 'win' };
+      // ...and the rest of the engine's line keeps it (not won back a few moves later).
+      const keeps = lineMaterial(pos, pv.slice(i), you, 10).delta >= 1;
+      if (now - start >= 1 && now > was && keeps && (back === 0 || value(m.captured) - back >= 1)) return { q: i, why: 'win' };
     }
     if (found === null && moveMotifs(pos, pv[i]).some((t) => TACTICAL.includes(t.kind))) found = { q: i, why: 'tactic' };
   }
@@ -589,8 +595,8 @@ function quizFor(fen: string, you: Color, pv: string[], q: number, why: QuizWhy,
   const pos = after(fen, pv.slice(0, q))!;
   const m = moveOn(pos.fen(), pv[q])!;
   const res = after(pos.fen(), [pv[q]])!;
-  const tactic = moveMotifs(pos.fen(), pv[q]).find((t) => TACTICAL.includes(t.kind));
-  const { caption } = captionMove(pos.fen(), pv[q], you);
+  const tactic = moveMotifs(pos.fen(), pv[q], undefined, pv.slice(q + 1)).find((t) => TACTICAL.includes(t.kind));
+  const { caption } = captionMove(pos.fen(), pv[q], you, undefined, pv.slice(q + 1));
   const end = outcomeOf(fen, pv.slice(0, 12), you, score);
   const done = `${m.san}! ${caption} ${end}`;
   if (why === 'mate' || res.isCheckmate())
@@ -678,10 +684,10 @@ export function teachMoment(input: TeachInput): Lesson | null {
     if (!found && input.reply?.pv.length) {
       const pos = after(fen, [input.played]);
       const retake = played.captured ? played.to : undefined;
-      const motif = pos ? moveMotifs(pos.fen(), input.reply.pv[0], retake)[0] : undefined;
+      const motif = pos ? moveMotifs(pos.fen(), input.reply.pv[0], retake, input.reply.pv.slice(1))[0] : undefined;
       // Only when their answer does something nameable ("their rook goes to b1" teaches nothing).
       if (pos && motif && !['develops', 'centre'].includes(motif.kind)) {
-        const r = captionMove(pos.fen(), input.reply.pv[0], you, retake);
+        const r = captionMove(pos.fen(), input.reply.pv[0], you, retake, input.reply.pv.slice(1));
         text = say('answer', [
           `They answer ${r.san}: ${lower(r.caption)}`,
           `Their reply is ${r.san}: ${lower(r.caption)}`,
@@ -748,10 +754,10 @@ export function teachMoment(input: TeachInput): Lesson | null {
     const c = new Chess(b.fen());
     let lastCap: string | undefined = bestMove.captured ? bestMove.to : undefined;
     const moves: TeachMove[] = [];
-    for (const u of shown) {
+    for (const [i, u] of shown.entries()) {
       const pos = c.fen();
       const mine = c.turn() === you;
-      const { caption, san } = captionMove(pos, u, you, lastCap);
+      const { caption, san } = captionMove(pos, u, you, lastCap, best.pv.slice(i + 2));
       const m = playUci(c, u);
       if (!m) break;
       lastCap = m.captured ? m.to : undefined;

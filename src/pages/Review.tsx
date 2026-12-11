@@ -520,12 +520,17 @@ export function ReviewPage({
               }
             : cur,
         );
-      const theirs = captionMove(c.fen(), reply, you).caption;
+      const theirs = captionMove(c.fen(), reply, you, undefined, res.lines[0]?.pv.slice(1)).caption;
+      // Your move again, now that the engine's answer shows whether what you took gets won back.
+      const mineNow = captionMove(fen, uci, you, undefined, res.lines[0]?.pv);
       const how = score ? ` ${whereYouStand(c.fen(), you, score, pickerFor(undefined, c.fen()))}` : '';
       playSound('move');
       setShop((cur) =>
         cur && same(cur.tinker)
-          ? { ...cur, tinker: { moves: [...movesNow, reply], notes: [...cur.tinker.notes, `${theirs}${how}`], thinking: false } }
+          ? {
+              ...cur,
+              tinker: { moves: [...movesNow, reply], notes: [...cur.tinker.notes.slice(0, -1), mineNow.caption, `${theirs}${how}`], thinking: false },
+            }
           : cur,
       );
     }
@@ -543,7 +548,7 @@ export function ReviewPage({
     const bestEp = expectedFor(evalScore(before), m.color);
     const known = before.lines.find((l) => l.pv[0] === uci);
     let ep: number | null = known ? expectedFor(known.score, m.color) : null;
-    let reply = known?.pv[1];
+    let replyLine = known?.pv.slice(1) ?? [];
     setRetry({ ...retry, tried: uci, state: 'try', checking: ep === null });
     if (ep === null) {
       const at = cur;
@@ -562,14 +567,14 @@ export function ReviewPage({
         return;
       }
       ep = expectedFor(res.lines[0].score, m.color);
-      reply = res.lines[0].pv[0];
+      replyLine = res.lines[0].pv;
     }
     const ok = uci === m.bestMove || bestEp - ep <= 0.02 || c.isCheckmate();
     playSound(ok ? 'correct' : 'wrong');
     setRetry({
       tried: uci,
       state: ok ? 'correct' : 'wrong',
-      refutation: ok ? null : refutationText(c.fen(), reply, ep),
+      refutation: ok ? null : refutationText(c.fen(), replyLine, ep, bestEp),
       attempts: retry.attempts + 1,
       hints: retry.hints,
     });

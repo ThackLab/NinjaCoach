@@ -32,6 +32,8 @@ export function captionMove(
   uci: string,
   you: Color,
   recaptureSquare?: string,
+  /** The engine's moves after this one, when known, so a capture won back isn't called free. */
+  line?: string[],
 ): { caption: string; san: string; squares: Square[] } {
   const c = new Chess(fenBefore);
   const mover = c.turn();
@@ -39,7 +41,7 @@ export function captionMove(
   if (!m) return { caption: uci, san: uci, squares: [] };
   const owner = mover === you ? 'Your' : 'Their';
   const piece = PIECE_NAME[m.piece];
-  const motif = moveMotifs(fenBefore, uci, recaptureSquare)[0];
+  const motif = moveMotifs(fenBefore, uci, recaptureSquare, line)[0];
   const squares = [...new Set([m.to, ...(motif?.squares ?? [])])] as Square[];
   if (m.isKingsideCastle() || m.isQueensideCastle())
     return { caption: `${mover === you ? 'You castle' : 'They castle'}: the king tucks away behind its pawns.`, san: m.san, squares };
@@ -59,10 +61,10 @@ export function storyOf(base: string, line: string[], you: Color, max = 6, endSc
   const c = new Chess(base);
   const steps: StoryStep[] = [];
   let lastCapture: string | undefined;
-  for (const uci of line.slice(0, max)) {
+  for (const [i, uci] of line.slice(0, max).entries()) {
     const fen = c.fen();
     const mine = c.turn() === you;
-    const { caption, san, squares } = captionMove(fen, uci, you, lastCapture);
+    const { caption, san, squares } = captionMove(fen, uci, you, lastCapture, line.slice(i + 1));
     const m = playUci(c, uci);
     if (!m) break;
     lastCapture = m.captured ? m.to : undefined;

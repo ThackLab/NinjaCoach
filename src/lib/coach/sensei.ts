@@ -85,7 +85,8 @@ export async function judgeYourMove(startFen: string, moves: string[], you: Colo
       text: 'Stalemate: my king cannot move but is not in check, so it is a draw. When you are winning, always leave the king a square or give check.',
     };
   const [before, after] = [await evaluate(startFen, moves.slice(0, -1)), await evaluate(startFen, moves)];
-  const caption = captionMove(fenBefore, uci, you).caption;
+  // The engine's line after your move, so a capture it wins back isn't called free.
+  const caption = captionMove(fenBefore, uci, you, undefined, after?.lines[0]?.pv).caption;
   if (!before || !after) return { ...base, tone: 'info', text: caption };
   const epBefore = expectedFor(before.lines[0].score, you);
   const ep = expectedFor(after.lines[0].score, you);
@@ -168,15 +169,18 @@ export async function explainSenseiMove(startFen: string, moves: string[], you: 
   const mv = playUci(c, uci)!;
   const base = { ply, who: 'sensei' as const, san: mv.san };
   // His move in his own words: "My knight attacks your pawn on e4."
-  const said = captionMove(fenBefore, uci, you)
-    .caption.replace(/^Their /, 'My ')
-    .replace(/^They castle/, 'I castle')
-    .replace(/\bthe (pawn|knight|bishop|rook|queen) on ([a-h][1-8])\b/g, (m, p, sq) => (c.get(sq)?.color === you ? `your ${p} on ${sq}` : m));
+  const sayMove = (line?: string[]) =>
+    captionMove(fenBefore, uci, you, undefined, line)
+      .caption.replace(/^Their /, 'My ')
+      .replace(/^They castle/, 'I castle')
+      .replace(/\bthe (pawn|knight|bishop|rook|queen) on ([a-h][1-8])\b/g, (m, p, sq) => (c.get(sq)?.color === you ? `your ${p} on ${sq}` : m));
+  let said = sayMove();
   if (c.isCheckmate()) return { ...base, tone: 'bad', text: `${said} That is checkmate. Let us look at where it turned, then play again.` };
   if (c.isGameOver()) return { ...base, tone: 'info', text: said };
   const after = await evaluate(startFen, moves);
   const opening = openingNote(startFen, moves);
   if (!after) return { ...base, tone: 'info', text: `${said}${opening}` };
+  said = sayMove(after.lines[0].pv);
   const ep = expectedFor(after.lines[0].score, you);
   // He slipped: say so, but let you find the punishment.
   if (epBefore !== null && ep - epBefore >= 0.18 && ep >= 0.55) {
