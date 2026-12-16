@@ -55,6 +55,8 @@ export interface ExplorerNode {
   l: number;
   score: number;
   win: number;
+  /** Your average game accuracy (0..100) in the reviewed games that got here, or null: as on Stats. */
+  acc: number | null;
   /** Stockfish's move here (from the deepest reviewed look), when known, with its line. */
   best?: { san: string; uci: string; depth: number; pv?: string[] };
   moves: ExplorerEdge[];
@@ -80,23 +82,33 @@ export function buildTree(list: StatGame[], color: Color): ExplorerTree {
     const key = line.join(' ');
     let n = nodes.get(key);
     if (!n) {
-      n = { key, fen, ply: line.length, line, games: 0, w: 0, d: 0, l: 0, score: 0, win: 0, moves: [] };
+      n = { key, fen, ply: line.length, line, games: 0, w: 0, d: 0, l: 0, score: 0, win: 0, acc: null, moves: [] };
       nodes.set(key, n);
     }
     return n;
   };
   node(START_FEN, []);
   const accSum = new Map<ExplorerEdge, { sum: number; n: number }>();
+  const gameAcc = new Map<ExplorerNode, { sum: number; n: number }>();
+  const addGameAcc = (n: ExplorerNode, a: number | undefined) => {
+    if (a === undefined || !Number.isFinite(a)) return;
+    const t = gameAcc.get(n) ?? { sum: 0, n: 0 };
+    t.sum += a;
+    t.n++;
+    gameAcc.set(n, t);
+  };
   const games = list
     .filter((x) => x.color === color && x.game.startFen === START_FEN && outcomeOf(x.game, x.color))
     .sort((a, b) => b.game.createdAt - a.game.createdAt);
   for (const x of games) {
     const o = outcomeOf(x.game, x.color)!;
+    const ga = x.review ? (x.color === 'w' ? x.review.white : x.review.black)?.accuracy : undefined;
     const c = new Chess();
     const line: string[] = [];
     let here = nodes.get(rootKey)!;
     here.games++;
     here[o]++;
+    addGameAcc(here, ga);
     for (let i = 0; i < Math.min(MAX_PLIES, x.game.moves.length); i++) {
       const uci = x.game.moves[i];
       const mine = c.turn() === color;
@@ -149,12 +161,15 @@ export function buildTree(list: StatGame[], color: Color): ExplorerTree {
         here.best = { san: pos.lines[0].san[0] ?? bestUci, uci: bestUci, depth: pos.depth, pv: pos.lines[0].pv };
       to.games++;
       to[o]++;
+      addGameAcc(to, ga);
       here = to;
     }
   }
   for (const n of nodes.values()) {
     n.score = score(n);
     n.win = winRate(n);
+    const ga = gameAcc.get(n);
+    n.acc = ga ? ga.sum / ga.n : null;
     for (const e of n.moves) {
       e.score = score(e);
       e.win = winRate(e);
@@ -175,7 +190,7 @@ export interface Leak {
    * theirs: their move, after which it goes badly for you.
    */
   kind: 'costs' | 'works' | 'theirs';
-  /** "You win 20% after it (1W 0D 4L)...", in plain words. */
+  /** "You've won 1 of 5 after it...", in plain words. */
   why: string;
   /** What Stockfish played here instead, when it's different. */
   instead?: string;
@@ -185,9 +200,6 @@ export interface Leak {
 
 /** "2.dxe5" or "2...Nf6": a move with its number, for the move after `ply` plies. */
 export const numbered = (ply: number, san: string) => `${Math.floor(ply / 2) + 1}${ply % 2 === 0 ? '.' : '...'}${san}`;
-
-const tally = (e: { w: number; d: number; l: number }) => `${e.w}W ${e.d}D ${e.l}L`;
-const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 /** Words for mid-sentence: "knight to f3". */
 const lower = (text: string) => text.replace(/^\w/, (c) => c.toLowerCase());
@@ -226,8 +238,8 @@ export function findLeaks(tree: ExplorerTree, minGames = 2): Leak[] {
           : acc || `on average it gives away ${Math.round(e.avgLoss * 100)}% of your winning chances`;
         const works = e.score >= 0.5;
         const why = works
-          ? `It works for you so far: you win ${pct(e.win)} with it (${tally(e)}). But ${how}.${better ? ` Better: ${better}.` : ''}`
-          : `You win ${pct(e.win)} after it (${tally(e)}), and ${how}.${better ? ` Better: ${better}.` : ''}`;
+          ? `It works for you so far: you've won ${e.w} of ${e.games} with it. But ${how}.${better ? ` Better: ${better}.` : ''}`
+          : `You've won ${e.w} of ${e.games} after it, and ${how}.${better ? ` Better: ${better}.` : ''}`;
         const weight = e.games * (1 - e.score) + e.errors * 2 + (instead ? 1 : 0);
         out.push({ node: n, edge: e, kind: works ? 'works' : 'costs', why, instead, weight: works ? weight * 0.5 : weight });
       } else if (e.score <= 0.35) {
@@ -242,7 +254,7 @@ export function findLeaks(tree: ExplorerTree, minGames = 2): Leak[] {
           node: n,
           edge: e,
           kind: 'theirs',
-          why: `You win ${pct(e.win)} when they play it (${tally(e)})${reply ? `. You usually answer with ${lower(moveWords(reply.san))}` : ''}${better ? `; Stockfish plays ${lower(better)}` : ''}.`,
+          why: `You've won ${e.w} of ${e.games} when they play it${reply ? `. You usually answer with ${lower(moveWords(reply.san))}` : ''}${better ? `; Stockfish plays ${lower(better)}` : ''}.`,
           instead,
           weight: e.games * (1 - e.score),
         });
@@ -293,4 +305,56 @@ export function bestAndWorst(tree: ExplorerTree, total: number) {
     (n) => n.win < 0.5 && !best.includes(n),
   );
   return { best, worst };
+}
+
+const upper = (text: string) => text.replace(/^\w/, (c) => c.toUpperCase());
+const wonOf = (x: { w: number; games: number }) => `won ${x.w} of ${x.games}`;
+
+/**
+ * The coach's line on a position in the explorer, in plain words: what you
+ * (or they) usually play here and how it went, and the one or two things worth
+ * knowing: a move of yours the reviews keep flagging, a move that goes better
+ * for you, what Stockfish plays (the green arrow), or a reply of theirs you
+ * struggle against.
+ */
+export function positionNote(tree: ExplorerTree, node: ExplorerNode | undefined, line: string[]): string {
+  if (!node) return line.length ? 'None of your games went this way. Tap Back.' : 'No games as this colour yet.';
+  const yours = (node.ply % 2 === 0 ? 'w' : 'b') === tree.color;
+  const words = (san: string) => lower(moveWords(san));
+  const best = node.best;
+  if (!node.moves.length) {
+    const end = node.games === 1 ? 'Your one game that got here goes its own way after this.' : 'Your games go their own ways after this.';
+    return best ? `${end} Stockfish would play ${words(best.san)} (the green arrow).` : end;
+  }
+  const top = node.moves[0];
+  const extra: string[] = [];
+  if (yours) {
+    const first =
+      node.moves.length === 1
+        ? `You've always played ${words(top.san)} here, and ${wonOf(top)}.`
+        : `You usually play ${words(top.san)}, and ${wonOf(top)}.`;
+    if (top.reviewed && top.errors * 2 >= top.reviewed)
+      extra.push(`Careful: the reviews call it a mistake in ${top.errors} of ${top.reviewed} game${top.reviewed === 1 ? '' : 's'}.`);
+    const better = node.moves.find((e) => e !== top && e.games >= 2 && e.win >= top.win + 0.2);
+    if (better) extra.push(`${upper(words(better.san))} goes better: ${wonOf(better)}.`);
+    if (best) {
+      const tried = node.moves.find((e) => e.uci === best.uci);
+      if (best.uci === top.uci) extra.push('Stockfish agrees (the green arrow).');
+      else if (tried) extra.push(`Stockfish prefers ${words(best.san)} (the green arrow).`);
+      else extra.push(`Stockfish prefers ${words(best.san)} (the green arrow), which you've never tried here.`);
+    }
+    return [first, ...extra.slice(0, 2)].join(' ');
+  }
+  const first =
+    node.moves.length === 1
+      ? `They've always played ${words(top.san)} here.`
+      : `They usually play ${words(top.san)} (${top.games} of ${node.games} games).`;
+  const hard = node.moves.filter((e) => e.games >= 2 && e.win < 0.35).sort((a, b) => a.win - b.win)[0];
+  if (hard) extra.push(`You struggle after ${words(hard.san)}: ${wonOf(hard)}.`);
+  else if (node.games >= 3 && node.win >= 0.6) extra.push(`You do well from here: ${wonOf(node)}.`);
+  if (best && !hard)
+    extra.push(
+      best.uci === top.uci ? "That's Stockfish's pick too (the green arrow)." : `Stockfish would play ${words(best.san)} for them (the green arrow).`,
+    );
+  return [first, ...extra.slice(0, 1)].join(' ');
 }

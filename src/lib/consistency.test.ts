@@ -71,6 +71,8 @@ describe('every screen counts the same games the same way', () => {
       expect(lineText(node.line)).toBe(o.name);
       expect(counts(node)).toEqual(counts(o.wdl));
       expect(node.win).toBeCloseTo(o.wdl.w / o.wdl.games);
+      if (o.accuracy == null) expect(node.acc).toBeNull();
+      else expect(node.acc).toBeCloseTo(o.accuracy);
     }
   });
 });

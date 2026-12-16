@@ -91,7 +91,7 @@ const LATER = [
 
 /** Board screens take the whole phone screen (no bars). */
 const isFocus = (root?: string) =>
-  root === 'review' || root === 'analysis' || root === 'mates' || root === 'practice' || root === 'sensei' || root === 'coach';
+  root === 'review' || root === 'analysis' || root === 'mates' || root === 'practice' || root === 'sensei' || root === 'coach' || root === 'openings';
 
 export function App() {
   const route = useRoute();

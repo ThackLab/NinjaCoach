@@ -1140,16 +1140,354 @@ body .orientation-black coords.files coord:nth-child(odd) {
 }
 
 /* ---------------------------------------------------------------- opening explorer */
+/* One screen, top to bottom: the controls, the board (as big as fits), the moves so far,
+   the coach's line, and the list, which alone scrolls. */
 .explorer {
   --st-win: #2f9e8a;
   --st-draw: #565067;
   --st-loss: #e8553f;
 }
-.ex-leaks {
-  display: grid;
+.ex-screen {
+  --ex-b: min(100vw, 560px, calc(100dvh - 48px - 46px - 76px - 40px - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding-top: env(safe-area-inset-top);
+  overflow: hidden;
+}
+.ex-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 8px 0 2px;
+  min-width: 0;
+}
+.ex-top .icon-btn {
+  flex: none;
+  width: 36px;
+  height: 40px;
+}
+.ex-top .segmented {
+  flex: none;
+  flex-wrap: nowrap;
+  padding: 2px;
+}
+.ex-top .segmented button {
+  padding: 6px 9px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.ex-top .nc-pill {
+  min-width: 0;
+}
+.ex-top .nc-pill select {
+  max-width: 100%;
+  padding: 6px 20px 6px 9px;
+  background-position: right 6px center;
+  font-size: 0.8rem;
+  text-overflow: ellipsis;
+}
+.ex-board {
+  flex: none;
+  width: var(--ex-b);
+  margin: 0 auto;
+}
+.ex-board cg-board {
+  border-radius: 0;
+}
+/* The moves so far, with Back. */
+.ex-path {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 0 8px;
+}
+.ex-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-3);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.ex-back:disabled {
+  opacity: 0.35;
+}
+.ex-back:not(:disabled):active {
+  transform: scale(0.95);
+}
+.ex-crumbs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.ex-crumbs::-webkit-scrollbar {
+  display: none;
+}
+.ex-tok {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.88rem;
+}
+.ex-tok.on {
+  background: var(--accent, #81b64c);
+  color: var(--accent-text, #fff);
+  font-weight: 700;
+}
+.ex-num {
+  margin-right: 2px;
+  color: var(--text-faint);
+}
+.ex-tok.on .ex-num {
+  color: inherit;
+}
+/* Whose move, how it went from here, and what the coach makes of it. */
+.ex-coach {
+  flex: none;
+  margin: 0 8px;
+  padding: 8px 12px 9px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border-left: 4px solid var(--text-faint);
+}
+.ex-coach.you {
+  border-left-color: var(--accent, #8b6cf6);
+}
+.ex-where {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
+  font-size: 0.82rem;
+  color: var(--text-dim);
+}
+.ex-turn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+.ex-sum {
+  margin-left: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ex-sum b {
+  color: var(--text);
+}
+.ex-note {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  color: var(--text-soft);
+}
+.ex-views {
+  flex: none;
+  display: flex;
+  gap: 18px;
+  height: 40px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+.ex-views button {
+  position: relative;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.ex-views button.on {
+  color: var(--text);
+}
+.ex-views button.on::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent, #8b6cf6);
+}
+.ex-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px max(10px, env(safe-area-inset-bottom));
+}
+.ex-head {
+  margin: 4px 4px 0;
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+.ex-empty {
+  margin: 8px 6px;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+/* A choice: the move in words, how often you won after it (as a number and a bar), and
+   out of how many games. */
+.ex-move {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 5px 10px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.ex-move:active {
+  background: var(--surface-3);
+}
+.ex-move.next {
+  box-shadow: inset 0 0 0 2px var(--accent, #8b6cf6);
+}
+.ex-move.unplayed {
+  background: none;
+  border: 1px dashed var(--line-strong);
+}
+.ex-san {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  font-weight: 700;
+}
+.ex-score {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  font-size: 1.35rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 3.4ch;
+}
+.ex-score.good {
+  color: var(--st-win);
+}
+.ex-score.bad {
+  color: var(--st-loss);
+}
+.ex-winbar {
+  grid-column: 1;
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.ex-winbar span {
+  display: block;
+  height: 100%;
+  background: var(--st-win);
+  border-radius: 3px;
+}
+.ex-count {
+  grid-column: 1 / -1;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+.ex-warn {
+  grid-column: 1 / -1;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #e8a33d;
+}
+.ex-open.good {
+  border-left: 4px solid var(--st-win);
+}
+.ex-open.bad {
+  border-left: 4px solid var(--st-loss);
+}
+.ex-open .ex-san {
+  font-weight: 600;
+}
+/* A move with its piece in front: the piece's colour says whose move it is. */
+.ex-mv {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.ex-words .pc-tile {
+  font-size: 1.15em;
+}
+.ex-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+.ex-line-mv {
+  display: inline-flex;
+  align-items: center;
+}
+.ex-line .pc-tile {
+  font-size: 0.85em;
+}
+.ex-tag {
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-faint);
+}
+.ex-tag.best {
+  background: color-mix(in srgb, #2f9e8a 35%, transparent);
+  color: var(--text);
 }
 .ex-leak {
+  flex: none;
   display: grid;
   gap: 4px;
   padding: 10px 12px;
@@ -1179,277 +1517,30 @@ body .orientation-black coords.files coord:nth-child(odd) {
   color: var(--text);
 }
 .ex-leak-why {
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   line-height: 1.45;
 }
-.explorer .page-head {
-  margin-bottom: 8px;
-}
-.ex-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.ex-controls .segmented {
-  flex: none;
-}
-/* The board and its buttons stay at the top (under the app bar) while the stats scroll under them. */
-.ex-stage {
-  position: sticky;
-  top: 56px;
-  z-index: 5;
-  margin: 0 -8px 8px;
-  padding: 6px 8px 6px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--line);
-}
-[data-scene] .ex-stage {
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-}
-.ex-where {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 0.9rem;
-  min-width: 0;
-}
-.ex-where b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Whose move it is, with that side's king. */
-.ex-turn {
+.ex-games-toggle {
   flex: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 3px 10px 3px 3px;
-  border-radius: 999px;
-  background: var(--surface-3);
-  font-weight: 700;
-  font-size: 0.85rem;
-}
-.ex-turn.you {
-  background: var(--accent, #81b64c);
-  color: var(--accent-text, #fff);
-}
-.ex-board {
-  width: calc(min(100%, 420px) * var(--board-scale, 1));
-  margin: 0 auto 6px;
-}
-.ex-nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.ex-btn {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
+  margin-top: 2px;
+  padding: 10px;
   border: 0;
-  border-radius: 12px;
-  background: var(--surface-3);
-  color: var(--text);
-}
-.ex-btn:disabled {
-  opacity: 0.3;
-}
-.ex-btn:not(:disabled):active {
-  transform: scale(0.94);
-}
-.ex-strip {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 44px;
-  padding: 0 4px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  white-space: nowrap;
-}
-.ex-strip::-webkit-scrollbar {
-  display: none;
-}
-.ex-strip-empty {
-  font-size: 0.85rem;
-  margin: 0 auto;
-}
-.ex-tok {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 6px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-soft);
-  font: inherit;
-  font-size: 0.9rem;
-}
-.ex-tok.on {
-  background: var(--accent, #81b64c);
-  color: var(--accent-text, #fff);
-  font-weight: 700;
-}
-.ex-num {
-  margin-right: 2px;
-  color: var(--text-faint);
-}
-.ex-tok.on .ex-num {
-  color: inherit;
-}
-.ex-move.next {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 30%, transparent);
-}
-.ex-table {
-  display: grid;
-  gap: 6px;
-}
-.ex-open {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2px 10px;
-  align-items: center;
-  padding: 9px 12px;
-  border: 0;
-  border-left: 4px solid var(--st-win);
   border-radius: 10px;
-  background: var(--surface-2);
-  color: var(--text);
+  background: none;
+  color: var(--text-dim);
   font: inherit;
-  text-align: left;
-}
-.ex-open.bad {
-  border-left-color: var(--st-loss);
-}
-.ex-open-name {
-  font-weight: 600;
-  min-width: 0;
-}
-.ex-open .ex-score {
-  grid-row: 1 / 3;
-  grid-column: 2;
-  font-size: 1.1rem;
-}
-.ex-open.good .ex-score {
-  color: var(--st-win);
-}
-.ex-open.bad .ex-score {
-  color: var(--st-loss);
-}
-.ex-best {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-  margin: 0 0 8px;
-  font-size: 0.88rem;
-}
-.ex-moves {
-  display: grid;
-  gap: 6px;
-}
-.ex-head {
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-.ex-move {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 10px;
-  align-items: center;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-}
-.ex-san {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  min-width: 0;
-}
-.ex-move .ex-score {
-  grid-column: 2;
-  grid-row: 1 / 3;
-  font-size: 1.1rem;
-}
-.ex-move .ex-count {
-  grid-column: 1;
-}
-/* A move with its piece in front: the piece's colour says whose move it is. */
-.ex-mv {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.ex-line {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
-}
-.ex-line-mv {
-  display: inline-flex;
-  align-items: center;
-}
-.ex-line .pc-tile {
-  font-size: 0.85em;
-}
-.ex-tag {
-  font-size: 0.68rem;
+  font-size: 0.86rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: var(--surface-3);
-  color: var(--text-faint);
 }
-.ex-tag.best {
-  background: color-mix(in srgb, #2f9e8a 35%, transparent);
-  color: var(--text);
-}
-.ex-count {
-  font-size: 0.82rem;
-}
-.ex-score {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  min-width: 3.5ch;
-  text-align: right;
-}
-.ex-bar {
-  grid-column: 1 / -1;
-}
-.ex-warn {
-  grid-column: 1 / -1;
-  font-size: 0.8rem;
-  color: #e8a33d;
-}
-.ex-games {
-  display: grid;
-  gap: 6px;
+.ex-games-toggle.open svg {
+  transform: rotate(180deg);
 }
 .ex-game {
+  flex: none;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;

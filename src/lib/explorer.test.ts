@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { START_FEN } from './chess/utils';
 import type { GameRecord } from './storage/db';
 import type { GameReview } from './review/types';
-import { bestAndWorst, buildTree, findLeaks, lineText, nodeAt, numbered } from './explorer';
+import { bestAndWorst, buildTree, findLeaks, lineText, nodeAt, numbered, positionNote } from './explorer';
 import type { StatGame } from './stats';
 
 let n = 0;
@@ -84,7 +84,7 @@ describe('opening explorer', () => {
     const leaks = findLeaks(tree);
     const c5 = leaks.find((l) => l.edge.san === 'c5')!;
     expect(c5.kind).toBe('theirs');
-    expect(c5.why).toContain('You win 0% when they play it');
+    expect(c5.why).toContain("You've won 0 of 2 when they play it");
     expect(lineText([...c5.node.line, c5.edge.san])).toBe('1.d4 d5 2.Bf4 c5');
   });
 
@@ -123,7 +123,7 @@ describe('what counts as an opening leak', () => {
     const t = buildTree([englund('1-0'), englund('1-0'), englund('1-0'), englund('1-0'), englund('0-1')], 'w');
     const leak = findLeaks(t).find((l) => l.edge.san === 'c3')!;
     expect(leak.kind).toBe('works');
-    expect(leak.why).toContain('It works for you so far: you win 80% with it (4W 0D 1L)');
+    expect(leak.why).toContain("It works for you so far: you've won 4 of 5 with it");
     expect(leak.why).toContain('your accuracy on it averages 52%');
     expect(leak.edge.acc).toBeCloseTo(52);
     expect(leak.why).toContain('Better: Pawn takes e5, which wins a pawn.');
@@ -169,5 +169,31 @@ describe('stepping and the lines you win most and least with', () => {
     const { best, worst } = bestAndWorst(tree, 100);
     expect(best).toEqual([]);
     expect(worst).toEqual([]);
+  });
+});
+
+describe("the coach's line on a position", () => {
+  const london = ['d4', 'd5', 'Bf4'];
+  const list = [
+    game([...london, 'c5', 'e3'], '0-1'),
+    game([...london, 'c5', 'e3'], '0-1'),
+    game([...london, 'Nf6', 'e3'], '1-0'),
+    game(['d4', 'd5', 'c4', 'e6'], '1-0'),
+    game(['d4', 'd5', 'c4', 'e6'], '1-0'),
+  ];
+  const tree = buildTree(list, 'w');
+  const note = (line: string[]) => positionNote(tree, nodeAt(tree, line), line);
+
+  it('says what you usually play, how it went, and when another of your moves goes better', () => {
+    expect(note([])).toBe("You've always played pawn to d4 here, and won 3 of 5.");
+    expect(note(['d4', 'd5'])).toBe('You usually play bishop to f4, and won 1 of 3. Pawn to c4 goes better: won 2 of 2.');
+  });
+
+  it('says what they usually play and which of their moves you struggle against', () => {
+    expect(note(london)).toBe('They usually play pawn to c5 (2 of 3 games). You struggle after pawn to c5: won 0 of 2.');
+  });
+
+  it('says when no game went this way', () => {
+    expect(note(['e4'])).toBe('None of your games went this way. Tap Back.');
   });
 });
