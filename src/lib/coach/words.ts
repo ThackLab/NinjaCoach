@@ -216,7 +216,12 @@ export function swing(epBefore: number, epAfter: number, pick: Picker, sameBand 
   if (a >= 3 && b <= -2)
     return pick('throwAway', ['That throws away a winning game.', 'A won game turns lost.', 'From winning to losing in one move.']);
   if (a >= 1 && b <= -1)
-    return pick('flip', ['It swings the game their way.', 'Your edge becomes theirs.', 'That turns the tables.', 'Better before, worse after.']);
+    return pick('flip', [
+      'It swings the game their way.',
+      'Your edge becomes theirs.',
+      'That turns the tables.',
+      'You were better before it, and worse after.',
+    ]);
   if (a >= 1 && b === 0)
     return pick('toLevel', [
       'Your advantage is gone.',

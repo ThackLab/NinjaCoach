@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
-import { ChevronLeft, ChevronRight, RotateCcw, Square as StopIcon, Volume2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Square as StopIcon, Volume2 } from 'lucide-react';
 import { quizAccepts, type Lesson, type Tone } from '../lib/coach/teach';
 import { sayable } from '../lib/coach/walkthrough';
 import { legalDests, moveToUci, playUci } from '../lib/chess/utils';
@@ -39,33 +39,20 @@ export interface TeachView {
 /** Drives the board through a lesson. `view` goes to the board; `panel` is the words and buttons. */
 export function useTeach(lesson: Lesson | null, you: Color) {
   const [idx, setIdx] = useState(0);
-  const [shown, setShown] = useState(0);
-  const [replay, setReplay] = useState(0);
   const [quiz, setQuiz] = useState<QuizState>(FRESH);
   const wrongTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => setIdx(0), [lesson]);
   const steps = lesson?.steps ?? [];
   const step = steps[Math.min(idx, steps.length - 1)];
+  const shown = step?.moves.length ?? 0;
 
-  // Each step starts from its position and plays its moves one after another.
+  // Each step goes straight to its position with its moves on the board: nothing plays out on a timer.
   useEffect(() => {
-    setShown(0);
     setQuiz(FRESH);
-    if (!step?.moves.length) return;
-    let n = 0;
-    const t = setInterval(
-      () => {
-        n++;
-        setShown(n);
-        const m = step.moves[n - 1];
-        if (m) playSound(soundForSan(m.san));
-        if (n >= step.moves.length) clearInterval(t);
-      },
-      step.kind === 'line' ? 1400 : 550,
-    );
-    return () => clearInterval(t);
-  }, [step, replay]);
+    const m = step?.moves.at(-1);
+    if (m) playSound(soundForSan(m.san));
+  }, [step]);
   useEffect(() => () => void (wrongTimer.current && clearTimeout(wrongTimer.current)), []);
 
   const view = useMemo<TeachView | null>(() => {
@@ -141,11 +128,6 @@ export function useTeach(lesson: Lesson | null, you: Color) {
           <ChevronLeft size={16} /> Back
         </button>
         <span className="spacer" />
-        {step.kind === 'line' && shown >= step.moves.length && (
-          <button className="btn small ghost" onClick={() => setReplay((r) => r + 1)}>
-            <RotateCcw size={14} /> Again
-          </button>
-        )}
         {step.quiz && !quiz.played && quiz.tries > 0 && (
           <button className="btn small" onClick={reveal}>
             Show me

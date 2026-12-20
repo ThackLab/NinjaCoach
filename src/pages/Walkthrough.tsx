@@ -1,7 +1,9 @@
-// `#/coach/<game>`: your game's key moments, one card per tap. Tap ▶ (or swipe)
-// for the next card, ◀ to go back: each card sets the board, plays its move,
-// draws what it's about and shows the coach's note. The voice is optional: with
-// the speaker on, it reads each card as you get to it.
+// `#/coach/<game>`: going over your game, one card per tap. Tap ▶ (or swipe)
+// for the next card, ◀ to go back: the board jumps straight to the card's
+// position (your move, or from the same position the move you should have
+// played), with what the note is about drawn on it. Nothing animates or plays
+// out on its own. The voice is optional: with the speaker on, it reads each
+// card as you get to it.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color } from 'chess.js';
 import type { DrawShape } from 'chessground/draw';
@@ -26,24 +28,29 @@ interface View {
   fen: string;
   lastMove?: [string, string];
   shapes: DrawShape[];
-  animate: boolean;
+  /** The sound of the move just put on the board. */
+  san?: string;
 }
 
-const MOVE_MS = 750;
 const BRUSH: Record<Tone, string> = { good: 'green', bad: 'red', info: 'blue' };
 const READ_KEY = 'ninjacoach.readAloud';
 
-function wait(ms: number, signal: AbortSignal) {
-  return new Promise<void>((resolve) => {
-    if (signal.aborted) return resolve();
-    const t = setTimeout(done, ms);
-    function done() {
-      clearTimeout(t);
-      signal.removeEventListener('abort', done);
-      resolve();
-    }
-    signal.addEventListener('abort', done);
-  });
+/** A card's board: its position, its moves put on it, and its arrows, marks and badge. */
+function viewOf(s: Step | undefined, startFen: string): View {
+  if (!s) return { fen: startFen, shapes: [] };
+  const c = new Chess(s.fen);
+  let lastMove = s.lastMove;
+  let san: string | undefined;
+  let to: string | undefined;
+  for (const u of s.moves ?? []) {
+    const m = playUci(c, u);
+    if (!m) break;
+    lastMove = [m.from, m.to];
+    san = m.san;
+    to ??= m.to;
+  }
+  const badge: DrawShape[] = s.badge && to ? [{ orig: to as Key, customSvg: { html: boardBadge(s.badge) } }] : [];
+  return { fen: c.fen(), lastMove, san, shapes: [...badge, ...arrowsOf(s.arrows), ...marksOf(s.marks)] };
 }
 
 const arrowsOf = (xs: Step['arrows']): DrawShape[] => (xs ?? []).map((a) => ({ orig: a.from as Key, dest: a.to as Key, brush: BRUSH[a.tone] }));
@@ -91,45 +98,19 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
   const markDebriefed = useSync((s) => s.markDebriefed);
   const [idx, setIdx] = useState(script.start);
   const [readAloud, setReadAloud] = useState(readPref);
-  const [view, setView] = useState<View>(() => ({ fen: script.steps[script.start]?.fen ?? game.startFen, shapes: [], animate: false }));
   const last = script.steps.length - 1;
   const step = script.steps[Math.min(idx, last)];
   const talking = readAloud && voice.enabled && voice.status === 'ready';
 
-  // Each card: set its board, play its moves, then draw what the note is about.
+  // Each card's board, straight away: its position with its moves on, and what the note is about.
+  const view = useMemo<View>(() => viewOf(step, game.startFen), [step, game.startFen]);
+  const prevIdx = useRef(idx);
   useEffect(() => {
-    const s = script.steps[idx];
-    if (!s) return;
-    const ctrl = new AbortController();
-    const signal = ctrl.signal;
-    setView({ fen: s.fen, lastMove: s.lastMove, shapes: arrowsOf(s.lead), animate: false });
-    void (async () => {
-      let shapes: DrawShape[] = [];
-      let at = s.fen;
-      let lastMove = s.lastMove;
-      if (s.moves?.length) {
-        await wait(s.lead?.length ? 650 : 300, signal);
-        const c = new Chess(s.fen);
-        for (let k = 0; k < s.moves.length; k++) {
-          if (signal.aborted) return;
-          const m = playUci(c, s.moves[k]);
-          if (!m) break;
-          playSound(soundForSan(m.san));
-          if (k === 0 && s.badge) shapes = [{ orig: m.to as Key, customSvg: { html: boardBadge(s.badge) } }];
-          at = c.fen();
-          lastMove = [m.from, m.to];
-          setView({ fen: at, lastMove, shapes, animate: true });
-          if (k < s.moves.length - 1) await wait(MOVE_MS, signal);
-        }
-        await wait(350, signal);
-      }
-      if (signal.aborted) return;
-      setView({ fen: at, lastMove, shapes: [...shapes, ...arrowsOf(s.arrows), ...marksOf(s.marks)], animate: false });
-    })();
-    if (s.kind === 'end') markDebriefed(game.id);
-    return () => ctrl.abort();
+    if (idx > prevIdx.current && view.san) playSound(soundForSan(view.san));
+    prevIdx.current = idx;
+    if (step?.kind === 'end') markDebriefed(game.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idx, script]);
+  }, [idx]);
 
   // The voice, when it's on: reads the card, and gets the next ones ready.
   useEffect(() => {
@@ -233,8 +214,7 @@ function Walkthrough({ game, review, from }: { game: GameRecord; review: GameRev
             lastMove={view.lastMove}
             check={check}
             shapes={view.shapes}
-            animate={view.animate}
-            animationMs={280}
+            animate={false}
           />
         </div>
       </div>

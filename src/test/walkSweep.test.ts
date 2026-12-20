@@ -34,6 +34,15 @@ it.skipIf(!process.env.WALK)('coach notes for every game', () => {
         for (const u of s.moves ?? []) if (!playUci(c, u)) throw new Error(`game ${g}: ${u} doesn't play from ${s.fen}`);
         if (!s.say.trim()) throw new Error(`game ${g}: an empty note`);
       }
+      // Only the biggest moves to improve, each as your move then the better move from the same position.
+      if (script.moments.length > 5) throw new Error(`game ${g}: ${script.moments.length} moments`);
+      if (script.moments.some((m) => !['miss', 'mistake', 'blunder'].includes(m.cls))) throw new Error(`game ${g}: a moment that isn't a slip`);
+      for (const [i, s] of script.steps.entries()) {
+        if (s.kind !== 'better') continue;
+        const mv = script.steps[i - 1];
+        if (mv?.kind !== 'move' || mv.fen !== s.fen || mv.moment !== s.moment)
+          throw new Error(`game ${g}: a better move without your move before it`);
+      }
       const says = script.steps.map((s) => s.say);
       if (new Set(says).size !== says.length) throw new Error(`game ${g}: a note is said twice`);
       if (process.env.WALK === 'all' || g < +(process.env.SHOW ?? 3)) console.log(`\n=== game ${g} as ${color}`);

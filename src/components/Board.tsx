@@ -96,7 +96,8 @@ export const Board = memo(
         check: p.check,
         coordinates: settings.coordinates && !names,
         viewOnly: p.viewOnly,
-        animation: { enabled: settings.animation && !settings.reduceMotion && p.animate !== false, duration: p.animationMs ?? 180 },
+        // A board you only look at (stepping through a game, the explorer) jumps straight to each position.
+        animation: { enabled: settings.animation && !settings.reduceMotion && p.animate !== false && !p.viewOnly, duration: p.animationMs ?? 180 },
         highlight: { lastMove: true, check: true, custom: p.highlights as Map<Key, string> | undefined },
         movable: {
           free: !!p.free,
