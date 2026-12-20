@@ -35,12 +35,21 @@ interface Walk {
   at: number;
 }
 
-export function ExplorerPage() {
+export function ExplorerPage({
+  initialColor = 'w',
+  initialLine = [],
+  openGames = false,
+}: {
+  /** Where to open: from Stats, a row's colour and moves, with its games listed. */
+  initialColor?: Color;
+  initialLine?: string[];
+  openGames?: boolean;
+}) {
   const all = useStatGames();
-  const [color, setColor] = useState<Color>('w');
-  const [walk, setWalk] = useState<Walk>({ path: [], at: 0 });
+  const [color, setColor] = useState<Color>(initialColor);
+  const [walk, setWalk] = useState<Walk>(() => ({ path: initialLine, at: initialLine.length }));
   const [view, setView] = useState<'moves' | 'highlights'>('moves');
-  const [showGames, setShowGames] = useState(false);
+  const [showGames, setShowGames] = useState(openGames);
   const list = useRef<HTMLDivElement>(null);
   const tree = useMemo(() => (all ? buildTree(all, color) : null), [all, color]);
   const total = tree?.nodes.get(tree.root)?.games ?? 0;
@@ -77,7 +86,12 @@ export function ExplorerPage() {
 
   // A new position starts at the top of the list, with the games folded away.
   const here = line.join(' ');
+  const opened = useRef(true);
   useEffect(() => {
+    if (opened.current) {
+      opened.current = false;
+      return;
+    }
     list.current?.scrollTo(0, 0);
     setShowGames(false);
   }, [here, view, color]);
@@ -132,6 +146,14 @@ export function ExplorerPage() {
     if (dx < 0) nav.current.forward();
     else nav.current.back();
   };
+
+  // Opened from a row on Stats: show its games.
+  const shown = useRef(!openGames);
+  useEffect(() => {
+    if (shown.current || !all) return;
+    shown.current = true;
+    requestAnimationFrame(() => list.current?.querySelector('.ex-games-toggle')?.scrollIntoView({ block: 'nearest' }));
+  }, [all]);
 
   // Keep the last move in view in the moves so far.
   const crumbs = useRef<HTMLDivElement>(null);

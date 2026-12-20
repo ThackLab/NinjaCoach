@@ -193,6 +193,13 @@ describe("the coach's line on a position", () => {
     expect(note(london)).toBe('They usually play pawn to c5 (2 of 3 games). You struggle after pawn to c5: won 0 of 2.');
   });
 
+  it("doesn't say always when some games ended at that position", () => {
+    const t = buildTree([game(['e4', 'e5', 'Bc4', 'Nc6'], '0-1'), game(['e4', 'e5'], '1-0')], 'w');
+    expect(positionNote(t, nodeAt(t, ['e4', 'e5']), ['e4', 'e5'])).toBe(
+      'You played bishop to c4 in 1 of the 2 games here, and won 0 of 1. The other one ended here.',
+    );
+  });
+
   it('says when no game went this way', () => {
     expect(note(['e4'])).toBe('None of your games went this way. Tap Back.');
   });

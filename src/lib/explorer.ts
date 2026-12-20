@@ -328,11 +328,16 @@ export function positionNote(tree: ExplorerTree, node: ExplorerNode | undefined,
   }
   const top = node.moves[0];
   const extra: string[] = [];
+  // Games that finished right here (a resignation or a walkout this early) aren't on any move's row.
+  const ended = node.games - node.moves.reduce((n, e) => n + e.games, 0);
+  const endedHere = ended === 1 ? 'The other one ended here.' : `The other ${ended} ended here.`;
   if (yours) {
     const first =
-      node.moves.length === 1
-        ? `You've always played ${words(top.san)} here, and ${wonOf(top)}.`
-        : `You usually play ${words(top.san)}, and ${wonOf(top)}.`;
+      node.moves.length > 1
+        ? `You usually play ${words(top.san)}, and ${wonOf(top)}.`
+        : ended
+          ? `You played ${words(top.san)} in ${top.games} of the ${node.games} games here, and ${wonOf(top)}. ${endedHere}`
+          : `You've always played ${words(top.san)} here, and ${wonOf(top)}.`;
     if (top.reviewed && top.errors * 2 >= top.reviewed)
       extra.push(`Careful: the reviews call it a mistake in ${top.errors} of ${top.reviewed} game${top.reviewed === 1 ? '' : 's'}.`);
     const better = node.moves.find((e) => e !== top && e.games >= 2 && e.win >= top.win + 0.2);
@@ -346,9 +351,11 @@ export function positionNote(tree: ExplorerTree, node: ExplorerNode | undefined,
     return [first, ...extra.slice(0, 2)].join(' ');
   }
   const first =
-    node.moves.length === 1
-      ? `They've always played ${words(top.san)} here.`
-      : `They usually play ${words(top.san)} (${top.games} of ${node.games} games).`;
+    node.moves.length > 1
+      ? `They usually play ${words(top.san)} (${top.games} of ${node.games} games).`
+      : ended
+        ? `They played ${words(top.san)} in ${top.games} of the ${node.games} games here. ${endedHere}`
+        : `They've always played ${words(top.san)} here.`;
   const hard = node.moves.filter((e) => e.games >= 2 && e.win < 0.35).sort((a, b) => a.win - b.win)[0];
   if (hard) extra.push(`You struggle after ${words(hard.san)}: ${wonOf(hard)}.`);
   else if (node.games >= 3 && node.win >= 0.6) extra.push(`You do well from here: ${wonOf(node)}.`);

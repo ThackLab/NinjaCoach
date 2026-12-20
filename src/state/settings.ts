@@ -74,7 +74,7 @@ export const useSettings = create<Settings>()(
       pieceSet: 'auto',
       background: 'auto',
       textSize: 'm',
-      boardSize: 75,
+      boardSize: 100,
       colorblind: false,
       squareNames: false,
       reduceMotion: false,
@@ -105,11 +105,13 @@ export const useSettings = create<Settings>()(
     }),
     {
       name: 'ninjacoach.settings',
-      version: 2,
-      // 1.6 replaced six themes: move anyone on one to its replacement.
-      migrate: (state) => {
+      version: 3,
+      // 1.6 replaced six themes: move anyone on one to its replacement. 2.7.6 made boards full
+      // size by default: anyone still on the old default (75%) moves up to it.
+      migrate: (state, version) => {
         const s = state as Settings;
         if (s?.theme) s.theme = currentThemeId(s.theme);
+        if (s && version < 3 && s.boardSize === 75) s.boardSize = 100;
         return s;
       },
     },

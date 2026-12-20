@@ -202,7 +202,14 @@ export function App() {
         );
         break;
       case 'openings':
-        page = <ExplorerPage />;
+        page = (
+          <ExplorerPage
+            key={route.query.toString()}
+            initialColor={route.query.get('c') === 'b' ? 'b' : 'w'}
+            initialLine={route.query.get('line')?.split(',').filter(Boolean)}
+            openGames={route.query.get('games') === '1'}
+          />
+        );
         break;
       case 'sheet':
         page = <SheetPage />;

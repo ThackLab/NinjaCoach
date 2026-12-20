@@ -1561,9 +1561,9 @@ body .orientation-black coords.files coord:nth-child(odd) {
 .nc-dash {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 12px;
-  padding-bottom: 12px;
+  gap: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 .nc-work {
   display: grid;
@@ -1976,6 +1976,26 @@ body .orientation-black coords.files coord:nth-child(odd) {
 .stats .st-label .faint {
   display: none;
 }
+/* A first-moves row on Stats opens the explorer there, with the games it counts. */
+.st-open {
+  width: 100%;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  border-radius: 6px;
+}
+.st-open:active {
+  background: var(--surface-2);
+}
+.st-hint {
+  margin: -4px 0 6px;
+  font-size: 0.8rem;
+  color: var(--text-faint);
+}
 .stats .st-wdl {
   gap: 6px;
 }
@@ -2041,6 +2061,21 @@ body .orientation-black coords.files coord:nth-child(odd) {
 .st-sub-line {
   margin: 4px 0 6px;
   font-size: 0.76rem;
+}
+.st-rating-sub {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+.st-rating-sub b {
+  color: var(--text);
+}
+/* On a phone, every tab fits a 760-tall screen (between the app bar and the tabs). */
+@media (max-width: 900px) {
+  .page.stats {
+    padding-top: 10px;
+    padding-bottom: 0;
+  }
 }
 .st-tabs button {
   font-size: 0.78rem;
@@ -2210,7 +2245,7 @@ body .orientation-black coords.files coord:nth-child(odd) {
 .nc-word p {
   margin: 0;
   font-size: 0.87rem;
-  line-height: 1.4;
+  line-height: 1.36;
 }
 .nc-word-foot {
   grid-column: 2;

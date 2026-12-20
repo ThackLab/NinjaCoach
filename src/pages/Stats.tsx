@@ -236,10 +236,8 @@ export function StatsPage() {
                     <span className="num-display st-mid">{r.now}</span>
                     <span className={r.change >= 0 ? 'st-up' : 'st-down'}>{signed(r.change)}</span>
                   </div>
-                  <div className="st-tiles three">
-                    <Tile k="Peak" v={r.peak} />
-                    <Tile k="Low" v={r.low} />
-                    <Tile k="Games" v={r.series.length} />
+                  <div className="st-rating-sub">
+                    Peak <b>{r.peak}</b> · low <b>{r.low}</b> · <b>{r.series.length}</b> game{r.series.length === 1 ? '' : 's'}
                   </div>
                 </section>
               ))}
@@ -502,6 +500,7 @@ export function StatsPage() {
           {s.openings.length > 0 && (
             <>
               <SectionTitle action={{ label: 'Opening explorer', href: '#/openings' }}>Your first moves</SectionTitle>
+              <p className="st-hint">Tap a row to see the games it counts.</p>
               {(['w', 'b'] as const).map((c) => {
                 const rows = s.openings.filter((o) => o.color === c);
                 if (!rows.length) return null;
@@ -509,7 +508,11 @@ export function StatsPage() {
                   <div key={c} className="st-rows">
                     <div className="st-sub">As {c === 'w' ? 'White' : 'Black'}</div>
                     {rows.slice(0, 5).map((o) => (
-                      <div key={o.name} className="st-row">
+                      <button
+                        key={o.name}
+                        className="st-row st-open"
+                        onClick={() => navigate(`/openings?c=${c}&line=${encodeURIComponent(o.name.replace('1.', '').split(' ').join(','))}&games=1`)}
+                      >
                         <span className="st-label">
                           {o.name}
                           <span className="faint">
@@ -520,7 +523,7 @@ export function StatsPage() {
                         </span>
                         <WdlBar wdl={o.wdl} />
                         <span className="st-score">{winPct(o.wdl)}</span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 );
